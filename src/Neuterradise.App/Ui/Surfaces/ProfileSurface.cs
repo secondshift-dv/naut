@@ -946,11 +946,12 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
 
     private async Task EditPrivateNoteAsync()
     {
+        var originalNotes = _vm.Notes;
         var note = new TextBox
         {
             Header = UI.T("Profile.Notes", "Private notes"),
             PlaceholderText = UI.T("Profile.PrivateNote.Placeholder", "Only visible inside this Profile."),
-            Text = _vm.Notes ?? string.Empty,
+            Text = originalNotes ?? string.Empty,
             MaxLength = Math.Max(ProfileRules.MaximumPrivateNotesLength, _vm.Notes?.Length ?? 0),
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
@@ -1015,7 +1016,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
             save.IsEnabled = false;
             status.Visibility = Visibility.Collapsed;
             note.IsEnabled = false;
-            var saved = await _vm.SavePrivateNotesAsync(note.Text).ConfigureAwait(true);
+            var saved = await _vm.SavePrivateNotesAsync(note.Text, originalNotes).ConfigureAwait(true);
             if (saved)
             {
                 Services.Root!.Dialogs.Close(dialog, CloseNote);

@@ -1679,6 +1679,8 @@
     <sys:String x:Key="Profile.Media.DefaultOpenFailed">Windows の既定のアプリでこのメディア項目を開けませんでした。</sys:String>
     <sys:String x:Key="Profile.Media.LibraryNotOpen">Vault を開くまで、このメディアファイルは利用できません。</sys:String>
     <sys:String x:Key="Profile.Metadata.Failed">Profile メタデータを更新できませんでした。</sys:String>
+    <sys:String x:Key="Profile.Metadata.Conflict">編集中にプロフィールの詳細が変更されました。下書きは保持されています。エディターを閉じて開き直し、最新の値を確認してください。</sys:String>
+    <sys:String x:Key="Profile.Overview.Limit">概要は {0:N0} 文字までです。</sys:String>
     <sys:String x:Key="Profile.Metadata.Updated">Profile メタデータを更新しました。</sys:String>
     <sys:String x:Key="Profile.Rating.SaveFailed">評価を保存できませんでした。</sys:String>
     <sys:String x:Key="Profile.Relation.Appears">登場</sys:String>

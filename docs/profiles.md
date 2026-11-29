@@ -43,7 +43,7 @@ The image Inspector remembers your zoom, Fit, or Actual size setting for each im
 
 ## Editing, notes and removal
 
-Use **Edit details** for Profile identity fields. Names can include emoji. A rejected name leaves your edits open with the reason. After an accepted rename, Naut updates managed filenames and any model package folder in the background. Managed NORMAL Profiles can mirror Overview and Private Note into readable UTF-8 files in the Vault. External changes are reviewed explicitly rather than silently overwriting Naut's catalog. Because these files are plaintext, protect the filesystem and Vault backup accordingly.
+Use **Edit details** for Profile identity fields. Names can include emoji. A rejected name leaves your edits open with the reason. Renaming without editing Overview preserves its latest saved text. Edit details retains concurrent changes to untouched fields and refuses conflicting changes to the same field while keeping your draft open. Private-note edits also check the original note. After an accepted rename, Naut updates managed filenames and any model package folder in the background. Managed NORMAL Profiles can mirror Overview and Private Note into readable UTF-8 files in the Vault. External changes are reviewed explicitly rather than silently overwriting Naut's catalog. Because these files are plaintext, protect the filesystem and Vault backup accordingly.
 
 Deleting a Profile creates a recoverable **30-day Group Trash** entry for the Profile and its exclusively owned media. Media still used by another active Profile remains accessible; restoring a group preserves later decisions affecting shared media. Permanent deletion cannot be undone.
 

@@ -1679,6 +1679,8 @@
     <sys:String x:Key="Profile.Media.DefaultOpenFailed">Windows konnte dieses Medienelement nicht mit seiner Standard-App öffnen.</sys:String>
     <sys:String x:Key="Profile.Media.LibraryNotOpen">Die Mediendatei ist erst verfügbar, wenn Vault geöffnet ist.</sys:String>
     <sys:String x:Key="Profile.Metadata.Failed">Profile-Metadaten konnten nicht aktualisiert werden.</sys:String>
+    <sys:String x:Key="Profile.Metadata.Conflict">Die Profildetails wurden während der Bearbeitung geändert. Ihr Entwurf bleibt erhalten. Schließen und öffnen Sie den Editor erneut, um die aktuellen Werte zu prüfen.</sys:String>
+    <sys:String x:Key="Profile.Overview.Limit">Die Übersicht ist auf {0:N0} Zeichen begrenzt.</sys:String>
     <sys:String x:Key="Profile.Metadata.Updated">Profile-Metadaten aktualisiert.</sys:String>
     <sys:String x:Key="Profile.Rating.SaveFailed">Diese Bewertung konnte nicht gespeichert werden.</sys:String>
     <sys:String x:Key="Profile.Relation.Appears">Erscheint in</sys:String>

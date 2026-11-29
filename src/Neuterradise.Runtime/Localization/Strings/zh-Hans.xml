@@ -1679,6 +1679,8 @@
     <sys:String x:Key="Profile.Media.DefaultOpenFailed">Windows 无法使用其默认应用程序打开此媒体项目。</sys:String>
     <sys:String x:Key="Profile.Media.LibraryNotOpen">在 Vault 打开之前，媒体文件不可用。</sys:String>
     <sys:String x:Key="Profile.Metadata.Failed">Profile 元数据无法更新。</sys:String>
+    <sys:String x:Key="Profile.Metadata.Conflict">编辑期间个人资料详情已更改。草稿仍保留。请关闭并重新打开编辑器以查看最新值。</sys:String>
+    <sys:String x:Key="Profile.Overview.Limit">概述最多可输入 {0:N0} 个字符。</sys:String>
     <sys:String x:Key="Profile.Metadata.Updated">Profile 元数据已更新。</sys:String>
     <sys:String x:Key="Profile.Rating.SaveFailed">该评级无法保存。</sys:String>
     <sys:String x:Key="Profile.Relation.Appears">出现在</sys:String>

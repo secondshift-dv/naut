@@ -1679,6 +1679,8 @@
     <sys:String x:Key="Profile.Media.DefaultOpenFailed">Windows n'a pas pu ouvrir cet élément multimédia avec son application par défaut.</sys:String>
     <sys:String x:Key="Profile.Media.LibraryNotOpen">Le fichier multimédia n'est pas disponible tant que le Vault n'est pas ouvert.</sys:String>
     <sys:String x:Key="Profile.Metadata.Failed">Les métadonnées Profile n'ont pas pu être mises à jour.</sys:String>
+    <sys:String x:Key="Profile.Metadata.Conflict">Les détails du profil ont changé pendant la modification. Votre brouillon est conservé. Fermez et rouvrez l’éditeur pour consulter les valeurs actuelles.</sys:String>
+    <sys:String x:Key="Profile.Overview.Limit">La présentation est limitée à {0:N0} caractères.</sys:String>
     <sys:String x:Key="Profile.Metadata.Updated">Métadonnées Profile mises à jour.</sys:String>
     <sys:String x:Key="Profile.Rating.SaveFailed">Cette note n'a pas pu être enregistrée.</sys:String>
     <sys:String x:Key="Profile.Relation.Appears">Apparaît dans</sys:String>

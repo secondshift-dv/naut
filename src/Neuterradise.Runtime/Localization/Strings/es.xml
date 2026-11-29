@@ -1679,6 +1679,8 @@
     <sys:String x:Key="Profile.Media.DefaultOpenFailed">Windows no pudo abrir este elemento multimedia con su aplicación predeterminada.</sys:String>
     <sys:String x:Key="Profile.Media.LibraryNotOpen">El archivo multimedia no estará disponible hasta que se abra Vault.</sys:String>
     <sys:String x:Key="Profile.Metadata.Failed">No se pudieron actualizar los metadatos Profile.</sys:String>
+    <sys:String x:Key="Profile.Metadata.Conflict">Los detalles del perfil cambiaron durante la edición. Se conserva el borrador. Cierra y vuelve a abrir el editor para revisar los valores actuales.</sys:String>
+    <sys:String x:Key="Profile.Overview.Limit">El resumen está limitado a {0:N0} caracteres.</sys:String>
     <sys:String x:Key="Profile.Metadata.Updated">Metadatos Profile actualizados.</sys:String>
     <sys:String x:Key="Profile.Rating.SaveFailed">Esa calificación no se pudo salvar.</sys:String>
     <sys:String x:Key="Profile.Relation.Appears">Aparece en</sys:String>

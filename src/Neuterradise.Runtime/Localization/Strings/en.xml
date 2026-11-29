@@ -1679,6 +1679,8 @@
     <sys:String x:Key="Profile.Media.DefaultOpenFailed">Windows could not open this media item with its default app.</sys:String>
     <sys:String x:Key="Profile.Media.LibraryNotOpen">The media file is not available until the Vault is open.</sys:String>
     <sys:String x:Key="Profile.Metadata.Failed">Profile metadata could not be updated.</sys:String>
+    <sys:String x:Key="Profile.Metadata.Conflict">These Profile details changed while you were editing. Your draft is preserved. Close and reopen the editor to review the latest values.</sys:String>
+    <sys:String x:Key="Profile.Overview.Limit">An overview is limited to {0:N0} characters.</sys:String>
     <sys:String x:Key="Profile.Metadata.Updated">Profile metadata updated.</sys:String>
     <sys:String x:Key="Profile.Rating.SaveFailed">That rating could not be saved.</sys:String>
     <sys:String x:Key="Profile.Relation.Appears">Appears In</sys:String>

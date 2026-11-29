@@ -84,6 +84,7 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
     private string? _unknownStatusNotice;
     private bool _isRenaming;
     private bool _isEditingMetadata;
+    private MetadataDraft? _metadataBaseline;
     private string _editDisplayName = string.Empty;
     private string? _editCategoryId;
     private int? _editRating;
@@ -2160,7 +2161,7 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
             cancellationToken).ConfigureAwait(true);
     }
 
-    public async Task<bool> RenameAsync(string newDisplayName, CancellationToken cancellationToken = default)
+    private async Task<bool> RenameAsync(string newDisplayName, long expectedRowVersion, CancellationToken cancellationToken)
     {
         if (!ProfileRules.TryValidateDisplayName(newDisplayName, out var normalized, out var failure))
         {
@@ -2177,7 +2178,7 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
 
         try
         {
-            var request = new RenameProfileRequest(ProfileId, RowVersion, normalized);
+            var request = new RenameProfileRequest(ProfileId, expectedRowVersion, normalized);
             var result = await Task.Run(
                 () => _profileOperations.RenameProfileAsync(request, cancellationToken),
                 cancellationToken).ConfigureAwait(true);
@@ -2254,6 +2255,8 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
 
     public void BeginEditMetadata()
     {
+        _metadataBaseline = new MetadataDraft(DisplayName, CategoryId,
+            OrderedTagIds(_tagAssignments.Select(static tag => tag.TagId)), Rating, IsFavorite, Overview);
         EditDisplayName = DisplayName;
         EditCategoryId = CategoryId;
         EditTags.Clear();
@@ -2272,13 +2275,57 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
 
     public void CancelEditMetadata()
     {
+        _metadataBaseline = null;
         IsEditingMetadata = false;
     }
 
-    public async Task<bool> SavePrivateNotesAsync(string? notes, CancellationToken cancellationToken = default)
+    private sealed record MetadataDraft(string Name, string? CategoryId, string[] TagIds,
+        int? Rating, bool Favorite, string? Overview)
+    {
+        public static MetadataDraft From(ProfileDetailReadModel detail) => new(
+            detail.DisplayName, detail.CategoryId,
+            OrderedTagIds(detail.AssignedTags.Select(static tag => tag.TagId)),
+            detail.Rating, detail.IsFavorite, detail.Overview);
+    }
+
+    private static string[] OrderedTagIds(IEnumerable<string> ids) =>
+        ids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
+    private static bool TryMergeMetadata(MetadataDraft baseline, MetadataDraft draft,
+        MetadataDraft current, out MetadataDraft merged)
+    {
+        bool conflict = false;
+        T Merge<T>(T before, T edited, T latest, Func<T, T, bool>? equal = null)
+        {
+            equal ??= EqualityComparer<T>.Default.Equals;
+            if (equal(before, edited)) return latest;
+            if (!equal(before, latest) && !equal(edited, latest)) conflict = true;
+            return edited;
+        }
+
+        merged = new MetadataDraft(
+            Merge(baseline.Name, draft.Name, current.Name),
+            Merge(baseline.CategoryId, draft.CategoryId, current.CategoryId),
+            Merge(baseline.TagIds, draft.TagIds, current.TagIds,
+                static (a, b) => a.SequenceEqual(b, StringComparer.Ordinal)),
+            Merge(baseline.Rating, draft.Rating, current.Rating),
+            Merge(baseline.Favorite, draft.Favorite, current.Favorite),
+            Merge(baseline.Overview, draft.Overview, current.Overview));
+        return !conflict;
+    }
+
+    private static bool SameMetadata(MetadataDraft left, MetadataDraft right) =>
+        left.CategoryId == right.CategoryId && left.Rating == right.Rating
+        && left.Favorite == right.Favorite && left.Overview == right.Overview
+        && left.TagIds.SequenceEqual(right.TagIds, StringComparer.Ordinal);
+
+    private static string MetadataConflictMessage => SurfaceText.Get("Profile.Metadata.Conflict",
+        "These Profile details changed while you were editing. Your draft is preserved. Close and reopen the editor to review the latest values.");
+
+    public async Task<bool> SavePrivateNotesAsync(string? notes, string? originalNotes, CancellationToken cancellationToken = default)
     {
         var normalized = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
-        if (string.Equals(normalized, Notes, StringComparison.Ordinal))
+        if (string.Equals(notes ?? string.Empty, originalNotes ?? string.Empty, StringComparison.Ordinal))
         {
             return true;
         }
@@ -2303,15 +2350,24 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
                 return true;
             }
 
+            var current = await _profileReads!.GetDetailAsync(ProfileId, cancellationToken).ConfigureAwait(true);
+            if (current is null || current.TrashedAtUtc is not null
+                || (!string.Equals(current.Notes, originalNotes, StringComparison.Ordinal)
+                    && !string.Equals(current.Notes, normalized, StringComparison.Ordinal)))
+            {
+                FolderStatusMessage = MetadataConflictMessage;
+                return false;
+            }
+            if (string.Equals(current.Notes, normalized, StringComparison.Ordinal))
+            {
+                PopulateProfile(current);
+                return true;
+            }
+
             var request = new UpdateProfileMetadataRequest(
-                ProfileId,
-                RowVersion,
-                CategoryId,
-                [.. _tagAssignments.Select(static assignment => assignment.TagId)],
-                Rating,
-                IsFavorite,
-                Overview,
-                normalized);
+                ProfileId, current.RowVersion, current.CategoryId,
+                OrderedTagIds(current.AssignedTags.Select(static assignment => assignment.TagId)),
+                current.Rating, current.IsFavorite, current.Overview, normalized);
             var result = await _profileOperations.UpdateProfileMetadataAsync(request, cancellationToken).ConfigureAwait(true);
             if (!result.IsSuccess || result.Value is not { } outcome)
             {
@@ -2353,8 +2409,9 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
 
     public async Task SaveMetadataAsync(CancellationToken cancellationToken = default)
     {
-        var trimmedName = EditDisplayName?.Trim() ?? string.Empty;
-        if (!ProfileRules.TryValidateDisplayName(trimmedName, out _, out var nameFailure))
+        var baseline = _metadataBaseline;
+        if (baseline is null || !IsEditingMetadata) return;
+        if (!ProfileRules.TryValidateDisplayName(EditDisplayName, out var trimmedName, out var nameFailure))
         {
             FolderStatusMessage = nameFailure;
             return;
@@ -2378,6 +2435,17 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
         var parsedTags = stagedAssignments.Select(static tag => tag.TagId).ToList();
         var stagedTagNames = stagedAssignments.Select(static tag => tag.DisplayName).ToList();
         var targetCategoryId = string.IsNullOrWhiteSpace(EditCategoryId) ? null : EditCategoryId;
+        var overview = string.Equals(EditOverview ?? string.Empty, baseline.Overview ?? string.Empty, StringComparison.Ordinal)
+            ? baseline.Overview
+            : string.IsNullOrWhiteSpace(EditOverview) ? null : EditOverview.Trim();
+        var draft = new MetadataDraft(trimmedName, targetCategoryId, OrderedTagIds(parsedTags),
+            EditRating, EditIsFavorite, overview);
+        if (draft.Overview != baseline.Overview && !ProfileRules.IsOverviewValid(draft.Overview))
+        {
+            FolderStatusMessage = string.Format(SurfaceText.Get("Profile.Overview.Limit",
+                "An overview is limited to {0:N0} characters."), ProfileRules.MaximumOverviewLength);
+            return;
+        }
 
         if (_profileOperations is null)
         {
@@ -2395,7 +2463,7 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
             _tagAssignments = [.. stagedAssignments.Select(static tag => new ProfileTagAssignment(tag.TagId, tag.DisplayName))];
             Rating = EditRating;
             IsFavorite = EditIsFavorite;
-            Overview = string.IsNullOrWhiteSpace(EditOverview) ? null : EditOverview.Trim();
+            Overview = draft.Overview;
             RowVersion++;
             if (_presentationModel is not null)
             {
@@ -2413,73 +2481,66 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
             RaisePropertyChanged(nameof(Tags));
             RaisePropertyChanged(nameof(CategoryId));
             RaisePropertyChanged(nameof(CategoryName));
-            FolderStatusMessage = "Profile metadata updated.";
-            IsEditingMetadata = false;
+            FolderStatusMessage = SurfaceText.Get("Profile.Metadata.Updated", "Profile metadata updated.");
+            CancelEditMetadata();
             return;
         }
 
         try
         {
-            if (!string.Equals(trimmedName, DisplayName, StringComparison.Ordinal)
-                && !await RenameAsync(trimmedName, cancellationToken).ConfigureAwait(true))
+            var current = await _profileReads!.GetDetailAsync(ProfileId, cancellationToken).ConfigureAwait(true);
+            if (current is null || current.TrashedAtUtc is not null
+                || !TryMergeMetadata(baseline, draft, MetadataDraft.From(current), out var merged))
             {
-                FolderStatusMessage = RenameStatusMessage;
+                FolderStatusMessage = MetadataConflictMessage;
                 return;
             }
 
-            var request = new UpdateProfileMetadataRequest(
-                ProfileId: ProfileId,
-                ExpectedRowVersion: RowVersion,
-                CategoryId: targetCategoryId,
-                TagIds: parsedTags,
-                Rating: EditRating,
-                IsFavorite: EditIsFavorite,
-                Overview: string.IsNullOrWhiteSpace(EditOverview) ? null : EditOverview.Trim(),
-                Notes: Notes);
-            var result = await Task.Run(
-                () => _profileOperations.UpdateProfileMetadataAsync(request, cancellationToken),
-                cancellationToken).ConfigureAwait(true);
-            if (result.IsSuccess && result.Value is { } outcome)
+            if (!string.Equals(merged.Name, current.DisplayName, StringComparison.Ordinal))
             {
-                RowVersion = outcome.RowVersion;
-                _categoryId = targetCategoryId;
-                CategoryName = AvailableCategories.FirstOrDefault(c => c.CategoryId == targetCategoryId)?.DisplayName;
-                if (CategoryName == "(None)")
+                if (!await RenameAsync(merged.Name, current.RowVersion, cancellationToken).ConfigureAwait(true))
                 {
-                    CategoryName = null;
+                    FolderStatusMessage = RenameStatusMessage;
+                    return;
                 }
-                _tags = stagedTagNames;
-                _tagAssignments = [.. stagedAssignments.Select(static tag => new ProfileTagAssignment(tag.TagId, tag.DisplayName))];
-                Rating = request.Rating;
-                IsFavorite = request.IsFavorite;
-                Overview = request.Overview;
-                Notes = request.Notes;
-                FolderStatusMessage = PathState is ManagedPathState.Pending or ManagedPathState.NeedsAttention
-                    ? null : "Profile metadata updated.";
 
-                if (_presentationModel is not null)
+                // Rename has its own transaction and background path reconciliation.
+                // Merge again against the persisted state, never a refreshed UI version.
+                current = await _profileReads.GetDetailAsync(ProfileId, cancellationToken).ConfigureAwait(true);
+                if (current is null || current.TrashedAtUtc is not null
+                    || !TryMergeMetadata(baseline, draft, MetadataDraft.From(current), out merged)
+                    || !string.Equals(merged.Name, current.DisplayName, StringComparison.Ordinal))
                 {
-                    _presentationModel = _presentationModel with
-                    {
-                        DisplayName = DisplayName,
-                        CategoryName = CategoryName,
-                        Tags = _tags,
-                        Rating = Rating,
-                        IsFavorite = IsFavorite,
-                        Overview = Overview,
-                        Notes = Notes
-                    };
-                    RaisePropertyChanged(nameof(PresentationModel));
+                    FolderStatusMessage = MetadataConflictMessage;
+                    return;
                 }
-                RaisePropertyChanged(nameof(Tags));
-                RaisePropertyChanged(nameof(CategoryId));
-                RaisePropertyChanged(nameof(CategoryName));
-                IsEditingMetadata = false;
             }
-            else
+
+            if (!SameMetadata(merged, MetadataDraft.From(current)))
             {
-                FolderStatusMessage = result.UserMessage ?? "Failed to update profile metadata.";
+                var request = new UpdateProfileMetadataRequest(
+                    ProfileId, current.RowVersion, merged.CategoryId, merged.TagIds,
+                    merged.Rating, merged.Favorite, merged.Overview, current.Notes);
+                var result = await Task.Run(
+                    () => _profileOperations.UpdateProfileMetadataAsync(request, cancellationToken),
+                    cancellationToken).ConfigureAwait(true);
+                if (!result.IsSuccess)
+                {
+                    FolderStatusMessage = result.UserMessage ?? MetadataConflictMessage;
+                    return;
+                }
+                current = await _profileReads.GetDetailAsync(ProfileId, cancellationToken).ConfigureAwait(true);
+                if (current is null)
+                {
+                    FolderStatusMessage = MetadataConflictMessage;
+                    return;
+                }
             }
+
+            PopulateProfile(current);
+            FolderStatusMessage = PathState is ManagedPathState.Pending or ManagedPathState.NeedsAttention
+                ? null : SurfaceText.Get("Profile.Metadata.Updated", "Profile metadata updated.");
+            CancelEditMetadata();
         }
         catch (Exception ex)
         {

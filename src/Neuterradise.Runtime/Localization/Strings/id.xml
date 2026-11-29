@@ -1679,6 +1679,8 @@
     <sys:String x:Key="Profile.Media.DefaultOpenFailed">Windows tidak dapat membuka item media ini dengan aplikasi defaultnya.</sys:String>
     <sys:String x:Key="Profile.Media.LibraryNotOpen">File media tidak tersedia sampai Vault dibuka.</sys:String>
     <sys:String x:Key="Profile.Metadata.Failed">Metadata Profile tidak dapat diperbarui.</sys:String>
+    <sys:String x:Key="Profile.Metadata.Conflict">Detail Profile berubah selama pengeditan. Draf Anda tetap tersimpan di editor. Tutup dan buka kembali editor untuk meninjau nilai terbaru.</sys:String>
+    <sys:String x:Key="Profile.Overview.Limit">Overview dibatasi hingga {0:N0} karakter.</sys:String>
     <sys:String x:Key="Profile.Metadata.Updated">Metadata Profile diperbarui.</sys:String>
     <sys:String x:Key="Profile.Rating.SaveFailed">Rating tersebut tidak dapat disimpan.</sys:String>
     <sys:String x:Key="Profile.Relation.Appears">Muncul di</sys:String>
