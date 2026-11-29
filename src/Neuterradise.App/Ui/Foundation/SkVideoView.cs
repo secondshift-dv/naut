@@ -213,16 +213,8 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
             return (0, 0);
         }
 
-        var placement = _presentation.Place(
-            _frame.Width,
-            _frame.Height,
-            ActualWidth,
-            ActualHeight);
-        var overflowX = Math.Max(0, placement.Width - ActualWidth);
-        var overflowY = Math.Max(0, placement.Height - ActualHeight);
-        return (
-            overflowX > 0.5 ? -deltaX / overflowX : 0,
-            overflowY > 0.5 ? -deltaY / overflowY : 0);
+        return _presentation.FocalDeltaForDrag(_frame.Width, _frame.Height,
+            ActualWidth, ActualHeight, deltaX, deltaY);
     }
 
     public void Play(string? path, bool loop, bool still = false, string? resourceIdentity = null)

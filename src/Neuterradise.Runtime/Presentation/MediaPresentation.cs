@@ -90,6 +90,21 @@ public sealed record MediaTransformState(
         return new MediaPlacement(scale, Axis(width, slotWidth, FocalX, OffsetX), Axis(height, slotHeight, FocalY, OffsetY), width, height, Rotation);
     }
 
+    public (double X, double Y) FocalDeltaForDrag(double sourceWidth, double sourceHeight,
+        double slotWidth, double slotHeight, double deltaX, double deltaY)
+    {
+        if (sourceWidth <= 0 || sourceHeight <= 0 || slotWidth <= 0 || slotHeight <= 0)
+            return (0, 0);
+
+        var placement = Place(sourceWidth, sourceHeight, slotWidth, slotHeight);
+        var radians = -Rotation * Math.PI / 180;
+        var x = deltaX * Math.Cos(radians) - deltaY * Math.Sin(radians);
+        var y = deltaX * Math.Sin(radians) + deltaY * Math.Cos(radians);
+        var overflowX = placement.Width - slotWidth;
+        var overflowY = placement.Height - slotHeight;
+        return (overflowX > 0.5 ? -x / Math.Max(8, overflowX) : 0,
+            overflowY > 0.5 ? -y / Math.Max(8, overflowY) : 0);
+    }
 }
 
 /// <summary>Resolved placement of a source inside a slot, in slot pixels.</summary>

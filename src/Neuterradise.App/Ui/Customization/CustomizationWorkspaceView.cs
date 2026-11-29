@@ -14,6 +14,10 @@ internal sealed class CustomizationWorkspaceView
     private readonly Grid _modalFooter = new();
     private readonly Button _cancelButton;
     private readonly Button _backButton;
+    private readonly StackPanel _modalScrollContent;
+    private readonly StackPanel _fixedPreviewContent = new() { Spacing = 10, Visibility = Visibility.Collapsed };
+    private readonly FrameworkElement _tabs;
+    private readonly FrameworkElement _preview;
 
     public CustomizationWorkspaceView(TextBlock subject, FrameworkElement tabs, FrameworkElement preview,
         FrameworkElement scope, FrameworkElement editor, TextBlock status, Button save, Action close, Action cancel, Action back,
@@ -49,10 +53,14 @@ internal sealed class CustomizationWorkspaceView
             modalHeader.Children.Add(UI.IconButton("icon.action.close", UI.T("Common.Close", "Close"), close).At(0, 1));
         var modalFooter = UI.V(8);
         modalFooter.Children.Add(_modalFooter);
-        var modalScroll = UI.Scroll(UI.V(10, tabs, preview, scope, editor));
+        _tabs = tabs;
+        _preview = preview;
+        _modalScrollContent = UI.V(10, tabs, preview, scope, editor);
+        var modalScroll = UI.Scroll(_modalScrollContent);
         modalScroll.VerticalAlignment = VerticalAlignment.Top;
-        _panel = UI.Surface(UI.Grid("auto,auto,auto", "*", modalHeader.At(0),
-            modalScroll.Margin(0, 12, 0, 12).At(1), modalFooter.At(2)),
+        _panel = UI.Surface(UI.Grid("auto,auto,auto,auto", "*", modalHeader.At(0),
+            _fixedPreviewContent.Margin(0, 12, 0, 0).At(1),
+            modalScroll.Margin(0, 12, 0, 12).At(2), modalFooter.At(3)),
             Material.Deep, 16, 16);
         _panel.Width = 1040;
         _panel.MaxWidth = 1040;
@@ -72,11 +80,15 @@ internal sealed class CustomizationWorkspaceView
         {
             _panel.Width = Math.Max(1, Math.Min(1040, View.ActualWidth - 32));
             _panel.MaxHeight = Math.Max(1, Math.Min(960, View.ActualHeight - 32));
-            modalScroll.MaxHeight = Math.Max(0, _panel.MaxHeight - modalHeader.ActualHeight - modalFooter.ActualHeight - 58);
+            var fixedHeight = _fixedPreviewContent.Visibility == Visibility.Visible
+                ? _fixedPreviewContent.ActualHeight + 12 : 0;
+            modalScroll.MaxHeight = Math.Max(0, _panel.MaxHeight - modalHeader.ActualHeight
+                - modalFooter.ActualHeight - fixedHeight - 58);
         }
         View.SizeChanged += (_, _) => UpdateModalEnvelope();
         modalHeader.SizeChanged += (_, _) => UpdateModalEnvelope();
         modalFooter.SizeChanged += (_, _) => UpdateModalEnvelope();
+        _fixedPreviewContent.SizeChanged += (_, _) => UpdateModalEnvelope();
     }
 
     public Grid View { get; }
@@ -88,8 +100,24 @@ internal sealed class CustomizationWorkspaceView
         return local.X >= 0 && local.Y >= 0 && local.X <= shell.ActualWidth && local.Y <= shell.ActualHeight;
     }
     public void SetInspectorWidth(double width) => InspectorShell.Width = width;
-    public void SetEditor(bool editor)
+    public void SetEditor(bool editor, bool pinPreview = false)
     {
+        if (pinPreview != (_fixedPreviewContent.Visibility == Visibility.Visible))
+        {
+            SurfaceComposer.Detach(_tabs);
+            SurfaceComposer.Detach(_preview);
+            if (pinPreview)
+            {
+                _fixedPreviewContent.Children.Add(_tabs);
+                _fixedPreviewContent.Children.Add(_preview);
+            }
+            else
+            {
+                _modalScrollContent.Children.Insert(0, _preview);
+                _modalScrollContent.Children.Insert(0, _tabs);
+            }
+            _fixedPreviewContent.Visibility = pinPreview ? Visibility.Visible : Visibility.Collapsed;
+        }
         // One action bar follows the active form without creating a second transaction owner.
         SurfaceComposer.Detach(_footer);
         (editor ? _modalFooter : _inspectorFooter).Children.Add(_footer);

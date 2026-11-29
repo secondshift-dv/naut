@@ -123,9 +123,9 @@ public sealed partial class CustomizationCenter
                     var rotation = new Slider { Minimum = -180, Maximum = 180, StepFrequency = 1, Value = ActiveBannerAppearance().Rotation };
                     rotation.ValueChanged += (_, args) =>
                     {
-                        _framingEdit = true;
+                        _framingEdit = _framingTransformOnly = true;
                         try { EditAdditionalBanner(value => value with { Rotation = args.NewValue }); }
-                        finally { _framingEdit = false; }
+                        finally { _framingTransformOnly = _framingEdit = false; }
                     };
                     editor.Children.Add(UI.V(4, UI.Text(UI.T("Customize.Banner.Rotation", "Rotation"), "caption"), rotation));
                     editor.Children.Add(UI.Button(UI.T("Customize.Banner.Automatic", "Automatic source"),
@@ -538,13 +538,13 @@ public sealed partial class CustomizationCenter
         surface.PointerReleased -= FramingPointerReleased;
         surface.PointerCanceled -= FramingPointerReleased;
         surface.PointerCaptureLost -= FramingPointerReleased;
-        surface.PointerWheelChanged -= FramingPointerWheelChanged;
+        surface.RemoveHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(FramingPointerWheelChanged));
         surface.PointerPressed += FramingPointerPressed;
         surface.PointerMoved += FramingPointerMoved;
         surface.PointerReleased += FramingPointerReleased;
         surface.PointerCanceled += FramingPointerReleased;
         surface.PointerCaptureLost += FramingPointerReleased;
-        surface.PointerWheelChanged += FramingPointerWheelChanged;
+        surface.AddHandler(UIElement.PointerWheelChangedEvent, new PointerEventHandler(FramingPointerWheelChanged), true);
     }
 
     private void OnCoverFramingSurfaceChanged(FrameworkElement? surface) => AttachFraming(surface, false);
@@ -602,34 +602,44 @@ public sealed partial class CustomizationCenter
 
     private void EditFraming(bool banner, double? zoom, double? dx, double? dy)
     {
-        if (_session.ProfileWorking is null) return;
+        if (_session.ProfileWorking is not { } working) return;
         _framingEdit = true;
+        _framingTransformOnly = true;
         try
         {
             if (banner && _additionalBannerSlotId is not null)
-                EditAdditionalBanner(value => value with
+            {
+                var value = ActiveBannerAppearance();
+                var next = value with
                 {
                     Zoom = Math.Clamp(zoom ?? value.Zoom, 1, 2),
                     FocusX = Math.Clamp(value.FocusX + (dx ?? 0), 0, 1),
                     FocusY = Math.Clamp(value.FocusY + (dy ?? 0), 0, 1),
-                });
-            else if (banner)
-                _session.EditBanner(o => o with
-                {
-                    BannerZoom = Math.Clamp(zoom ?? o.BannerZoom, 1, 2),
-                    BannerFocusX = Math.Clamp(o.BannerFocusX + (dx ?? 0), 0, 1),
-                    BannerFocusY = Math.Clamp(o.BannerFocusY + (dy ?? 0), 0, 1),
-                });
+                };
+                if (next != value) EditAdditionalBanner(_ => next);
+            }
             else
-                _session.EditCover(o => o with
+            {
+                var value = working.Overrides;
+                var next = banner ? value with
                 {
-                    Zoom = Math.Clamp(zoom ?? o.Zoom, 1, 4),
-                    CropX = Math.Clamp(o.CropX + (dx ?? 0), 0, 1),
-                    CropY = Math.Clamp(o.CropY + (dy ?? 0), 0, 1),
-                });
+                    BannerZoom = Math.Clamp(zoom ?? value.BannerZoom, 1, 2),
+                    BannerFocusX = Math.Clamp(value.BannerFocusX + (dx ?? 0), 0, 1),
+                    BannerFocusY = Math.Clamp(value.BannerFocusY + (dy ?? 0), 0, 1),
+                } : value with
+                {
+                    Zoom = Math.Clamp(zoom ?? value.Zoom, 1, 4),
+                    CropX = Math.Clamp(value.CropX + (dx ?? 0), 0, 1),
+                    CropY = Math.Clamp(value.CropY + (dy ?? 0), 0, 1),
+                };
+                if (next != value)
+                {
+                    if (banner) _session.EditBanner(_ => next);
+                    else _session.EditCover(_ => next);
+                }
+            }
         }
-        finally { _framingEdit = false; }
-        UpdateFramingFeedback();
+        finally { _framingTransformOnly = _framingEdit = false; }
     }
 
     private void UpdateFramingFeedback()

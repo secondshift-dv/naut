@@ -34,7 +34,13 @@ public sealed partial class CustomizationCenter
             _preview.Height = _session.ProfileWorking?.Sources?.FigureMediaId is null ? 160 : 336;
             return;
         }
-        var focusedArtwork = _slot is PresentationSlots.ProfileCover or PresentationSlots.ProfileBanner or PresentationSlots.ProfileFrame;
+        if (_slot == PresentationSlots.ProfileBanner)
+        {
+            _preview.MinHeight = 140;
+            _preview.Height = Math.Clamp(rootHeight * 0.38, 140, 440);
+            return;
+        }
+        var focusedArtwork = _slot is PresentationSlots.ProfileCover or PresentationSlots.ProfileFrame;
         _preview.MinHeight = focusedArtwork ? 220 : 180;
         _preview.Height = focusedArtwork
             ? Math.Clamp(rootHeight * 0.44, 220, 440)

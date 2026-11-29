@@ -65,6 +65,7 @@ public sealed partial class CustomizationCenter : IDisposable
     private readonly TextBlock _subjectText = UI.Text(string.Empty, "caption", maxLines: 1);
     private int _subjectGeneration;
     private bool _framingEdit;
+    private bool _framingTransformOnly;
     private bool _dragging;
     private Windows.Foundation.Point _dragPoint;
     private CancellationTokenSource? _subjectLoadCts;
@@ -312,7 +313,7 @@ public sealed partial class CustomizationCenter : IDisposable
         _group = group.Id;
         _scope = DefaultScope(descriptor);
         _dedicatedEditor = IsDedicatedSlot(slot);
-        _workspace.SetEditor(_dedicatedEditor);
+        _workspace.SetEditor(_dedicatedEditor, _slot == PresentationSlots.ProfileBanner);
         EditorChanged?.Invoke(_dedicatedEditor);
         RenderGroupTabs();
         RenderAll();
@@ -324,6 +325,9 @@ public sealed partial class CustomizationCenter : IDisposable
         {
             if (_slot == PresentationSlots.ProfileCover && _focusedCover is not null)
                 _focusedCover.Transform = MediaTransformState.FromCover(framing.Overrides);
+            else if (_slot == PresentationSlots.ProfileBanner && _framingTransformOnly)
+                _profilePreviewHeader.UpdateBannerTransform(framing.Overrides,
+                    _additionalBannerSlotId is null ? null : ActiveBannerAppearance().Transform);
             else if (_slot == PresentationSlots.ProfileBanner && _additionalBannerSlotId is not null)
             {
                 var state = ActiveBannerAppearance();

@@ -208,8 +208,26 @@ public sealed class ProfileHeaderView : Grid, IDisposable
             _detailsHost.Content = details();
     }
 
-    public (double X, double Y) GetBannerPanDelta(double deltaX, double deltaY) =>
-        _bannerVideo.FocalDeltaForDrag(deltaX, deltaY);
+    public (double X, double Y) GetBannerPanDelta(double deltaX, double deltaY)
+    {
+        if (!_primaryBannerMedia.IsLoaded || _primaryBannerMedia.ActualWidth <= 0
+            || _primaryBannerMedia.ActualHeight <= 0) return (0, 0);
+        var transform = _bannerFramingSurface.TransformToVisual(_primaryBannerMedia);
+        var origin = transform.TransformPoint(new Windows.Foundation.Point(0, 0));
+        var end = transform.TransformPoint(new Windows.Foundation.Point(deltaX, deltaY));
+        var x = end.X - origin.X;
+        var y = end.Y - origin.Y;
+        return _bannerVideo.Visibility == Visibility.Visible && _bannerVideo.HasFrame
+            ? _bannerVideo.FocalDeltaForDrag(x, y)
+            : _bannerPoster.FocalDeltaForDrag(x, y);
+    }
+
+    public void UpdateBannerTransform(ProfileAppearanceOverrides appearance, MediaTransformState? focusedTransform)
+    {
+        if (_state is not { FocusedBanner: true } state) return;
+        _state = state with { Appearance = appearance, FocusedTransform = focusedTransform };
+        ApplyBannerTransform();
+    }
 
     public void UpdateFraming(ProfileAppearanceOverrides appearance)
     {

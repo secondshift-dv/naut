@@ -352,6 +352,13 @@ public sealed class SkImageView : SKCanvasElement
         }
     }
 
+    public (double X, double Y) FocalDeltaForDrag(double deltaX, double deltaY)
+    {
+        var image = _animationFrame ?? _image;
+        return image is null ? (0, 0) : _transform.FocalDeltaForDrag(
+            image.Width, image.Height, ActualWidth, ActualHeight, deltaX, deltaY);
+    }
+
     public double CornerRadiusValue
     {
         get => _cornerRadius;
