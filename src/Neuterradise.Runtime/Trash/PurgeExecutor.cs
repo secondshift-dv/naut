@@ -912,6 +912,8 @@ public sealed class PurgeExecutor
         await ExecuteAsync(transaction, "DELETE FROM storage_operations WHERE kind IN ('PROFILE_TEXT_SYNC','PROFILE_OVERVIEW_IMPORT') AND entity_id=$id;", cancellationToken, ("$id", id)).ConfigureAwait(false);
         await ExecuteAsync(transaction, "DELETE FROM settings WHERE key = $key;", cancellationToken,
             ("$key", ProfileMediaPreferences.FavoritesKey(profileId))).ConfigureAwait(false);
+        await ExecuteAsync(transaction, "DELETE FROM settings WHERE key = $key;", cancellationToken,
+            ("$key", "gallery.pin." + DbGuid.Format(profileId))).ConfigureAwait(false);
         await ExecuteAsync(transaction, "DELETE FROM settings WHERE key GLOB $pattern;", cancellationToken,
             ("$pattern", MediaViewStates.ProfileKeyPattern(profileId))).ConfigureAwait(false);
         await ExecuteAsync(transaction, "DELETE FROM profiles WHERE profile_id = $id;", cancellationToken, ("$id", id)).ConfigureAwait(false);

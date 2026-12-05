@@ -53,7 +53,8 @@ public sealed record GalleryQuery(
     int? MaxRating = null,
     Guid? RelatedToProfileId = null,
     bool? HasSharedMedia = null,
-    GalleryProfileKindFilter KindFilter = GalleryProfileKindFilter.All);
+    GalleryProfileKindFilter KindFilter = GalleryProfileKindFilter.All,
+    bool PrioritizePinned = false);
 
 public sealed record GalleryProfileSummary(
     Guid ProfileId,

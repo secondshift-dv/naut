@@ -2,7 +2,7 @@
 
 ## 1. Download Naut
 
-Download **Naut v0.0.45** from the official [GitHub Releases](https://github.com/secondshift-dv/naut/releases/tag/v0.0.45) page.
+Download **Naut v0.0.46** from the official [GitHub Releases](https://github.com/secondshift-dv/naut/releases/tag/v0.0.46) page.
 
 The Windows package is portable. Extract the complete ZIP into a new folder before running Naut.
 
@@ -29,10 +29,10 @@ Review explains which item needs attention and lets you remove it while keeping 
 ## 5. Explore
 
 - **Home** surfaces featured Profiles and recent activity.
-- **Gallery** browses and filters Profiles.
+- **Gallery** browses and filters Profiles. Ctrl+F focuses search; pin Profiles or save named filters as smart collections. Returning from a Profile restores the Gallery scroll position.
 - **Profile** brings identity, media, notes, relationships, and optional 3D Figure presentation together.
 - **Settings** controls appearance, language, presentation resources, Vault tools, activity, and Trash.
 
 You can rename the current Vault and give it an independent icon through **Settings → Vault**. Those preferences belong to the Vault, not the extracted application folder.
 
-For a browser-based preview without touching local files, open the [Naut Interactive Showcase](https://secondshift-dv.github.io/naut/). For update details and compatibility notes, read the [v0.0.45 release notes](releases/v0.0.45.md).
+For a browser-based preview without touching local files, open the [Naut Interactive Showcase](https://secondshift-dv.github.io/naut/). For update details and compatibility notes, read the [v0.0.46 release notes](releases/v0.0.46.md).

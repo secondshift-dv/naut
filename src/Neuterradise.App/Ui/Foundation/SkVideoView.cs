@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Neuterradise.App.Presentation;
@@ -14,7 +15,7 @@ using Windows.Foundation;
 
 namespace Neuterradise.App.Ui;
 
-public enum VideoPurpose { Primary, Secondary, Hover, Backdrop }
+public enum VideoPurpose { Playback = -1, Primary = 0, Secondary, Hover, Backdrop }
 
 /// <summary>
 /// Composited prepared-video surface for Uno Skia Desktop. Frames are decoded by Naut's approved
@@ -56,6 +57,8 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
     private string? _sourcePath;
     private string? _resourceIdentity;
     private MediaTransformState _presentation = MediaTransformState.Default;
+    private VideoPlaybackClock? _playbackClock;
+    private bool _playAudio;
     private bool _loop;
     private bool _still;
     private bool _active = true;
@@ -192,6 +195,8 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
 
     public string? SourcePath => _sourcePath;
     public bool HasFrame => _frame is not null;
+    internal (TimeSpan Video, TimeSpan? Audio) PlaybackTiming =>
+        (_decoder?.PresentedTime ?? TimeSpan.Zero, _playbackClock?.AudioPosition);
 
     public void SetPresentation(MediaTransformState presentation)
     {
@@ -217,7 +222,24 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
             ActualWidth, ActualHeight, deltaX, deltaY);
     }
 
+    public void PlayOriginal(string path, bool hasAudio, bool paused)
+    {
+        Stop();
+        _playbackClock = new VideoPlaybackClock();
+        _playbackClock.SetPaused(paused);
+        _playAudio = hasAudio;
+        PlayCore(path, false, false, null);
+    }
+
+    public void SetPaused(bool paused) => _playbackClock?.SetPaused(paused);
+
     public void Play(string? path, bool loop, bool still = false, string? resourceIdentity = null)
+    {
+        if (_playbackClock is not null) Stop();
+        PlayCore(path, loop, still, resourceIdentity);
+    }
+
+    private void PlayCore(string? path, bool loop, bool still, string? resourceIdentity)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (Volatile.Read(ref _shutdown) != 0)
@@ -277,6 +299,8 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         _sourcePath = null;
         _resourceIdentity = null;
         StopDecoder();
+        _playbackClock = null;
+        _playAudio = false;
     }
 
     private void EnsurePlayback()
@@ -290,7 +314,7 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
             return;
         }
 
-        var key = new PlaybackKey(_sourcePath, _loop, _still, _resourceIdentity);
+        var key = new PlaybackKey(_sourcePath, _loop, _still, _resourceIdentity, _playbackClock, _playAudio);
         if (!Decoders.TryGetValue(key, out var decoder))
         {
             decoder = new SharedDecoder(key, ffmpeg);
@@ -319,7 +343,7 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
                     : governor.Tier == PresentationTier.Full ? 2 : governor.Tier == PresentationTier.Reduced ? 1 : 0;
                 var ordered = Decoders.Values.Where(decoder => !decoder.Completed && !decoder.Retired
                     && (decoder.Priority != VideoPurpose.Hover || governor.IsHoverVideoAllowed)
-                    && (decoder.Priority is VideoPurpose.Primary or VideoPurpose.Hover || decoder.Still || governor.Tier == PresentationTier.Full))
+                    && (decoder.Priority is VideoPurpose.Playback or VideoPurpose.Primary or VideoPurpose.Hover || decoder.Still || governor.Tier == PresentationTier.Full))
                     .OrderBy(decoder => decoder.Priority).ThenByDescending(decoder => decoder.Running).Take(capacity).ToArray();
                 foreach (var decoder in Decoders.Values.ToArray())
                     if (decoder.Running && !ordered.Contains(decoder)) decoder.Suspend();
@@ -329,14 +353,14 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         finally { _reconciling = false; }
     }
 
-    private readonly record struct PlaybackKey(string Path, bool Loop, bool Still, string? ResourceIdentity);
+    private readonly record struct PlaybackKey(string Path, bool Loop, bool Still, string? ResourceIdentity, VideoPlaybackClock? Clock, bool Audio);
     private sealed class PlaybackKeyComparer : IEqualityComparer<PlaybackKey>
     {
         public static PlaybackKeyComparer Instance { get; } = new();
         public bool Equals(PlaybackKey a, PlaybackKey b) =>
-            a.Loop == b.Loop && a.Still == b.Still && a.ResourceIdentity == b.ResourceIdentity
+            a.Loop == b.Loop && a.Still == b.Still && a.ResourceIdentity == b.ResourceIdentity && ReferenceEquals(a.Clock, b.Clock) && a.Audio == b.Audio
             && StringComparer.OrdinalIgnoreCase.Equals(a.Path, b.Path);
-        public int GetHashCode(PlaybackKey key) => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(key.Path), key.Loop, key.Still, key.ResourceIdentity);
+        public int GetHashCode(PlaybackKey key) => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(key.Path), key.Loop, key.Still, key.ResourceIdentity, key.Clock, key.Audio);
     }
 
     // The UI thread owns the decoder registry, membership and published frame. Decode workers
@@ -352,6 +376,9 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         private bool _running;
         private bool _completed;
         private int _epoch;
+        private Task? _worker;
+        private TimeSpan _resumePosition;
+        public TimeSpan PresentedTime { get; private set; }
         public bool Running => _running;
         public bool Still => key.Still;
         public bool Completed => _completed;
@@ -376,7 +403,9 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
             var cancellation = new CancellationTokenSource();
             if (key.Still) cancellation.CancelAfter(TimeSpan.FromSeconds(15));
             _cancellation = cancellation;
-            TaskObserver.Observe(RunAsync(epoch, cancellation.Token), "SkVideoView.SharedDecoder");
+            var previous = _worker;
+            _worker = RunAsync(epoch, cancellation.Token, previous, _resumePosition);
+            TaskObserver.Observe(_worker, "SkVideoView.SharedDecoder");
         }
 
         public void Detach(SkVideoView view)
@@ -397,10 +426,12 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         public void Suspend()
         {
             ++_epoch;
+            var wasRunning = _running;
             _running = false;
             var cancellation = _cancellation;
             _cancellation = null;
             cancellation?.Cancel();
+            if (wasRunning && key.Clock is { } clock) _resumePosition += clock.Suspend();
             cancellation?.Dispose();
             Process? process;
             lock (_processLock)
@@ -420,12 +451,14 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
             _current = null;
         }
 
-        private async Task RunAsync(int epoch, CancellationToken cancellationToken)
+        private async Task RunAsync(int epoch, CancellationToken cancellationToken, Task? previous, TimeSpan resumePosition)
         {
             var failed = false;
             try
             {
-                await DecodeAsync(ffmpeg, epoch, cancellationToken).ConfigureAwait(false);
+                if (previous is not null) await previous.ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                await DecodeAsync(ffmpeg, epoch, cancellationToken, resumePosition).ConfigureAwait(false);
                 failed = cancellationToken.IsCancellationRequested;
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -464,13 +497,16 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
             finally { ReconcileDecoders(); }
         }
 
-        private async Task DecodeAsync(string ffmpegPath, int epoch, CancellationToken cancellationToken)
+        private async Task DecodeAsync(string ffmpegPath, int epoch, CancellationToken cancellationToken, TimeSpan resumePosition)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (Volatile.Read(ref _shutdown) != 0) return;
+            var pipeName = key.Audio ? "naut-playback-" + Guid.NewGuid().ToString("N") : null;
+            using var pipe = pipeName is not null ? new NamedPipeServerStream(pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly) : null;
+            using var audioCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             using var process = new Process
             {
-                StartInfo = CreateStartInfo(ffmpegPath, key.Path, key.Loop, key.Still),
+                StartInfo = CreateStartInfo(ffmpegPath, key.Path, key.Loop, key.Still, key.Clock is not null, pipeName, resumePosition),
                 EnableRaisingEvents = false,
             };
             if (!process.Start()) throw new InvalidOperationException("FFmpeg video decoder did not start.");
@@ -484,6 +520,7 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
                 _process = process;
             }
             Task? errorDrain = null;
+            Task? audio = null;
             var playbackClock = new Stopwatch();
             long frameIndex = 0;
             SKBitmap? spare = null;
@@ -493,6 +530,12 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
                 // does not promptly honor cancellation. The worker owns the bounded join.
                 using var cancellationRegistration = cancellationToken.Register(() => TryKill(process, waitForExit: false));
                 errorDrain = process.StandardError.BaseStream.CopyToAsync(Stream.Null);
+                if (pipe is not null && key.Clock is { } audioClock)
+                {
+                    audio = WaveOutPcm.PlayAsync(pipe, audioClock, audioCancellation.Token);
+                    _ = audio.ContinueWith(_ => TryKill(process, waitForExit: false), CancellationToken.None,
+                        TaskContinuationOptions.NotOnRanToCompletion, TaskScheduler.Default);
+                }
                 var header = new byte[BmpHeaderBytes];
                 var rowBuffer = new byte[BmpRowBufferBytes];
                 while (!cancellationToken.IsCancellationRequested)
@@ -504,7 +547,18 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
                     var accepted = false;
                     try
                     {
-                        if (frameIndex == 0) playbackClock.Start();
+                        if (key.Clock is { } manual)
+                        {
+                            if (frameIndex == 0) manual.Begin(cancellationToken);
+                            else if (!await manual.WaitForFrameAsync(frameIndex, FramesPerSecond, cancellationToken).ConfigureAwait(false))
+                            {
+                                frameIndex++;
+                                spare = bitmap;
+                                accepted = true;
+                                continue;
+                            }
+                        }
+                        else if (frameIndex == 0) playbackClock.Start();
                         else
                         {
                             var delay = TimeSpan.FromSeconds(frameIndex / (double)FramesPerSecond) - playbackClock.Elapsed;
@@ -515,12 +569,13 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
                                 frameIndex = 0;
                             }
                         }
-                        frameIndex++;
+                        var presentationTime = TimeSpan.FromSeconds(frameIndex++ / (double)FramesPerSecond);
                         await UiDispatch.InvokeAsync(() =>
                         {
                             if (_retired || epoch != _epoch || cancellationToken.IsCancellationRequested) return;
                             spare = _current;
                             _current = bitmap;
+                            PresentedTime = presentationTime;
                             accepted = true;
                             var views = _views;
                             foreach (var view in views) view.AcceptFrame(this, bitmap);
@@ -537,16 +592,24 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
                         throw new InvalidOperationException($"FFmpeg video decoder exited with code {process.ExitCode}.");
                     if (key.Loop && !key.Still)
                         throw new InvalidOperationException("Looping FFmpeg video decoder ended unexpectedly.");
+                    if (audio is not null) await audio.ConfigureAwait(false);
                 }
             }
             finally
             {
+                audioCancellation.Cancel();
                 spare?.Dispose();
                 lock (_processLock)
                 {
                     if (ReferenceEquals(_process, process)) _process = null;
                 }
                 TryKill(process);
+                if (audio is not null)
+                {
+                    try { await audio.ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (audioCancellation.IsCancellationRequested) { }
+                    catch (Exception exception) { Trace.TraceWarning("PCM playback ended: {0}", exception.GetType().Name); }
+                }
                 if (errorDrain is not null)
                 {
                     try { await errorDrain.ConfigureAwait(false); }
@@ -572,7 +635,7 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         FrameReady?.Invoke();
     }
 
-    private static ProcessStartInfo CreateStartInfo(string ffmpegPath, string sourcePath, bool loop, bool still)
+    private static ProcessStartInfo CreateStartInfo(string ffmpegPath, string sourcePath, bool loop, bool still, bool original, string? pipeName, TimeSpan resumePosition)
     {
         var startInfo = new ProcessStartInfo(ffmpegPath)
         {
@@ -587,7 +650,7 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         startInfo.ArgumentList.Add("-loglevel");
         startInfo.ArgumentList.Add("error");
         startInfo.ArgumentList.Add("-nostdin");
-        foreach (var argument in new[] { "-max_alloc", "67108864", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm" })
+        foreach (var argument in new[] { "-max_alloc", "67108864", "-threads", "1", "-protocol_whitelist", "file", "-format_whitelist", original ? "mov,matroska,webm,avi,asf,flv,mpegts,mpeg,ogg,mxf" : "mov,matroska,webm" })
             startInfo.ArgumentList.Add(argument);
         if (loop && !still)
         {
@@ -595,6 +658,11 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
             startInfo.ArgumentList.Add("-1");
         }
 
+        if (original && resumePosition > TimeSpan.Zero)
+        {
+            startInfo.ArgumentList.Add("-ss");
+            startInfo.ArgumentList.Add(resumePosition.TotalSeconds.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture));
+        }
         startInfo.ArgumentList.Add("-i");
         startInfo.ArgumentList.Add(sourcePath);
         foreach (var argument in new[] { "-map", "0:v:0", "-sn", "-dn", "-threads", "1", "-filter_threads", "1" })
@@ -616,6 +684,12 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         startInfo.ArgumentList.Add("-vcodec");
         startInfo.ArgumentList.Add("bmp");
         startInfo.ArgumentList.Add("pipe:1");
+        if (pipeName is not null)
+        {
+            foreach (var argument in new[] { "-map", "0:a:0", "-vn", "-sn", "-dn", "-af", "aresample=async=1:first_pts=0",
+                "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", "-f", "s16le", "-y", @"\\.\pipe\" + pipeName })
+                startInfo.ArgumentList.Add(argument);
+        }
         return startInfo;
     }
 
@@ -826,6 +900,8 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         _sourcePath = null;
         _resourceIdentity = null;
         StopDecoder();
+        _playbackClock = null;
+        _playAudio = false;
         _renderPaint.Dispose();
     }
 }

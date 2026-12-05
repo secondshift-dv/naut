@@ -493,32 +493,7 @@ public sealed class ProfileReads
             ("$profileId", DbGuid.Format(profileId))
         };
 
-        string relationFilter;
-        switch (filter)
-        {
-            case ProfileMediaFilter.Owned:
-                relationFilter = "AND pa.relation_type = 'OWNER'";
-                break;
-            case ProfileMediaFilter.AppearsIn:
-                relationFilter = "AND pa.relation_type = 'APPEARS'";
-                break;
-            case ProfileMediaFilter.Manual:
-                relationFilter = "AND pa.relation_type = 'MANUAL'";
-                break;
-            case ProfileMediaFilter.All:
-            default:
-                relationFilter = "";
-                break;
-        }
-
-        string typeFilter = "";
-        if (mediaType.HasValue)
-        {
-            typeFilter = "AND a.media_type = $mediaType";
-            parameters.Add(("$mediaType", DbEnum.Format(mediaType.Value)));
-        }
-
-        string favoriteFilter = isFavoriteOnly ? "AND a.is_favorite = 1" : "";
+        var filterClauses = BuildProfileMediaFilterClauses(filter, mediaType, isFavoriteOnly, parameters);
 
         string cursorCondition = "";
         long offset = Math.Max(0L, (long)pageIndex - 1) * pageSize;
@@ -571,11 +546,7 @@ public sealed class ProfileReads
               ON hover.media_id = a.media_id
              AND hover.role = 'HOVER'
              AND hover.state = 'READY'
-            WHERE pa.profile_id = $profileId
-              AND a.state = 'ACTIVE'
-              {relationFilter}
-              {typeFilter}
-              {favoriteFilter}
+            WHERE {filterClauses}
               {cursorCondition}
             GROUP BY a.media_id
             ORDER BY {orderByClause}
@@ -649,11 +620,7 @@ public sealed class ProfileReads
                 SELECT COUNT(DISTINCT a.media_id)
                 FROM profile_media pa
                 JOIN media a ON pa.media_id = a.media_id AND pa.publication_import_unit_id IS NULL
-                WHERE pa.profile_id = $profileId
-                  AND a.state = 'ACTIVE'
-                  {relationFilter}
-                  {typeFilter}
-                  {favoriteFilter};
+                WHERE {filterClauses};
                 """;
             await using var countCommand = connection.CreateCommand();
             countCommand.CommandText = countSql;
@@ -877,21 +844,28 @@ public sealed class ProfileReads
     /// Returns the SQL ORDER BY fragment for the given sort, always ending with asset identity
     /// for deterministic tie-breaking.
     /// </summary>
-    private static string BuildProfileMediaOrderClause(MediaGridSort sort) => sort switch
+    private static (string[] Keys, bool Descending) ProfileMediaSortKeys(MediaGridSort sort) => sort switch
     {
-        MediaGridSort.OldestFirst => "coalesce(a.added_to_library_at_ms, a.created_at_ms) ASC, a.media_id ASC",
-        MediaGridSort.NameAscending => "coalesce(a.current_managed_file_name, a.original_file_name, '') ASC, a.media_id ASC",
-        MediaGridSort.CapturedNewestFirst => "CASE WHEN am.captured_at_ms IS NULL THEN 1 ELSE 0 END, am.captured_at_ms DESC, a.media_id DESC",
-        MediaGridSort.SizeLargestFirst => "coalesce(a.byte_length, 0) DESC, a.media_id DESC",
-        _ => "coalesce(a.added_to_library_at_ms, a.created_at_ms) DESC, a.media_id DESC"
+        MediaGridSort.OldestFirst => (["coalesce(a.added_to_library_at_ms, a.created_at_ms)", "a.media_id"], false),
+        MediaGridSort.NameAscending => (["coalesce(a.current_managed_file_name, a.original_file_name, '')", "a.media_id"], false),
+        MediaGridSort.CapturedNewestFirst => (["CASE WHEN am.captured_at_ms IS NULL THEN 0 ELSE 1 END", "coalesce(am.captured_at_ms, 0)", "a.media_id"], true),
+        MediaGridSort.SizeLargestFirst => (["coalesce(a.byte_length, 0)", "a.media_id"], true),
+        _ => (["coalesce(a.added_to_library_at_ms, a.created_at_ms)", "a.media_id"], true)
     };
+
+    private static string BuildProfileMediaOrderClause(MediaGridSort sort, bool reverse = false)
+    {
+        var (keys, descending) = ProfileMediaSortKeys(sort);
+        var direction = descending != reverse ? " DESC" : " ASC";
+        return string.Join(", ", keys.Select(key => key + direction));
+    }
 
     // ── Adjacent media for previous/next navigation ───────────────────────
 
     /// <summary>
     /// Returns the previous and next asset IDs adjacent to <paramref name="currentMediaId"/>
-    /// within the same filtered/sorted Profile media set. Uses LAG/LEAD window functions
-    /// so it does not load the full media list into C#.
+    /// within the same filtered/sorted Profile media set using two bounded keyset lookups.
+    /// An active related item removed from Favorites still provides an ordering anchor.
     /// </summary>
     public async Task<(Guid? PreviousMediaId, Guid? NextMediaId)> GetAdjacentMediaIdsAsync(
         Guid profileId,
@@ -916,28 +890,43 @@ public sealed class ProfileReads
             ("$currentMediaId", DbGuid.Format(currentMediaId)),
         };
 
-        var filterClauses = BuildProfileMediaFilterClauses(filter, mediaType, isFavoriteOnly, parameters);
-        var orderExpr = BuildProfileMediaOrderClause(sort);
+        var anchorFilter = BuildProfileMediaFilterClauses(filter, mediaType, false, parameters);
+        var candidateFilter = isFavoriteOnly ? anchorFilter + " AND a.is_favorite = 1" : anchorFilter;
+        var (keys, descending) = ProfileMediaSortKeys(sort);
+        var keyTuple = "(" + string.Join(", ", keys) + ")";
+        var anchorColumns = string.Join(", ", keys.Select((key, index) => $"{key} AS k{index}"));
+        var anchorTuple = "(" + string.Join(", ", keys.Select((_, index) => $"anchor.k{index}")) + ")";
+        var previousOperator = descending ? ">" : "<";
+        var nextOperator = descending ? "<" : ">";
+        var previousOrder = BuildProfileMediaOrderClause(sort, reverse: true);
+        var nextOrder = BuildProfileMediaOrderClause(sort);
 
         var sql = $"""
-            WITH filtered AS (
-                SELECT DISTINCT a.media_id
+            WITH anchor AS (
+                SELECT {anchorColumns}
                 FROM profile_media pa
                 JOIN media a ON pa.media_id = a.media_id
-                WHERE {filterClauses}
-            ),
-            ordered AS (
-                SELECT
-                    f.media_id,
-                    LAG(f.media_id) OVER (ORDER BY {orderExpr}) AS previous_media_id,
-                    LEAD(f.media_id) OVER (ORDER BY {orderExpr}) AS next_media_id
-                FROM filtered f
-                JOIN media a ON a.media_id = f.media_id
-                LEFT JOIN media_metadata am ON am.media_id = f.media_id
+                LEFT JOIN media_metadata am ON am.media_id = a.media_id
+                WHERE {anchorFilter} AND a.media_id = $currentMediaId
+                LIMIT 1
             )
-            SELECT previous_media_id, next_media_id
-            FROM ordered
-            WHERE media_id = $currentMediaId;
+            SELECT
+                (SELECT a.media_id
+                 FROM profile_media pa
+                 JOIN media a ON pa.media_id = a.media_id
+                 LEFT JOIN media_metadata am ON am.media_id = a.media_id
+                 CROSS JOIN anchor
+                 WHERE {candidateFilter} AND {keyTuple} {previousOperator} {anchorTuple}
+                 ORDER BY {previousOrder}
+                 LIMIT 1),
+                (SELECT a.media_id
+                 FROM profile_media pa
+                 JOIN media a ON pa.media_id = a.media_id
+                 LEFT JOIN media_metadata am ON am.media_id = a.media_id
+                 CROSS JOIN anchor
+                 WHERE {candidateFilter} AND {keyTuple} {nextOperator} {anchorTuple}
+                 ORDER BY {nextOrder}
+                 LIMIT 1);
             """;
 
         await using var command = connection.CreateCommand();

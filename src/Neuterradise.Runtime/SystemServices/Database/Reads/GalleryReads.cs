@@ -96,6 +96,8 @@ public sealed class GalleryReads
         var offset = (long)(pageIndex - 1) * pageSize;
 
         var orderClause = BuildOrderClause(query.SortOrder);
+        if (query.PrioritizePinned)
+            orderClause = "ORDER BY EXISTS (SELECT 1 FROM settings s WHERE s.key = 'gallery.pin.' || p.profile_id AND s.value_json = 'true') DESC, " + orderClause[9..];
 
         var sql = $"""
             WITH {OwnedCountCte},

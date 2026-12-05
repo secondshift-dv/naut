@@ -32,7 +32,7 @@ namespace Neuterradise.App.Ui;
 /// sidebar), a content host that keeps the four top-level surfaces warm, a bounded LRU for contextual
 /// surfaces, and the overlay / Customization / toast layers. Interaction feeds the ResourceGovernor.
 /// </summary>
-public sealed class ProductRoot : Grid
+public sealed partial class ProductRoot : Grid
 {
     private const int ContextualCapacity = 3;
 
@@ -40,7 +40,8 @@ public sealed class ProductRoot : Grid
     private readonly Grid _content = new();
     private readonly Grid _presentationWorkspace = new();
     private readonly Grid _overlayLayer = new() { Visibility = Visibility.Collapsed };
-    private readonly StackPanel _toasts = new() { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 20, 20) };
+    private readonly StackPanel _toasts = new() { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(0, 0, 20, 20), IsHitTestVisible = false };
+    private readonly Dictionary<Border, DispatcherTimer> _toastTimers = [];
     private readonly Dictionary<Type, Surface> _topLevel = [];
     private readonly LinkedList<(AppRoute Route, Surface Surface)> _contextual = new();
     private readonly ConditionalWeakTable<Surface, NativeControlScan> _nativeControlScans = new();
@@ -62,6 +63,7 @@ public sealed class ProductRoot : Grid
     private StackPanel? _legacyUtilities;
     private FrameworkElement? _authoredNavigation;
     private NavigationScenePlan? _activeNavigation;
+    private bool _authoredCustomizeVisible;
     private ShellNavigationConfiguration _shellNavigation;
     private bool _revealChrome, _navigatorEdge, _breadcrumbEdge, _savingShellNavigation;
     private string _navigatorDock = "top";
@@ -115,6 +117,9 @@ public sealed class ProductRoot : Grid
         Unloaded += (_, _) =>
         {
             _dispatcherPulse.Change(Timeout.Infinite, Timeout.Infinite);
+            foreach (var timer in _toastTimers.Values) timer.Stop();
+            _toastTimers.Clear();
+            _toasts.Children.Clear();
             ThemeRuntime.Current.Changed -= OnThemeChanged;
             if (_breadcrumbProfile is not null) _breadcrumbProfile.PropertyChanged -= OnBreadcrumbProfileChanged;
             _breadcrumbProfile = null;
@@ -294,10 +299,18 @@ public sealed class ProductRoot : Grid
             configuration = configuration.Normalize();
             var result = await _services.Configuration.UpdateAsync(current => current with { ShellNavigation = configuration });
             if (!result.IsSaved) throw new InvalidOperationException(result.SafeErrorDetail);
+            var cardVisibilityChanged = _shellNavigation.ShowsCardCustomize != configuration.ShowsCardCustomize
+                || !ReferenceEquals(_shellNavigation.PackCustomize, configuration.PackCustomize)
+                || _shellNavigation.ShowCustomizeButtons != configuration.ShowCustomizeButtons;
+            var pageSizeChanged = _shellNavigation.WorkspaceGalleryPageSize != configuration.WorkspaceGalleryPageSize;
             _shellNavigation = configuration;
+            if (pageSizeChanged)
+                foreach (var gallery in _topLevel.Values.OfType<GallerySurface>()) gallery.SetWorkspacePageSize(configuration.WorkspaceGalleryPageSize);
+            if (cardVisibilityChanged)
+                foreach (var gallery in _topLevel.Values.OfType<GallerySurface>()) gallery.RefreshCustomizeVisibility();
             if (!preserveReveal) _revealChrome = false;
             _navigatorEdge = _breadcrumbEdge = false;
-            ApplyNavigationScene();
+            UpdateContextualAction();
         }
         finally { _savingShellNavigation = false; }
     }
@@ -367,9 +380,11 @@ public sealed class ProductRoot : Grid
     {
         if (_legacyNavigation is null || _navigationRecovery is null) return;
         var authored = ThemeRuntime.Current.ControlSkin?.Navigation;
-        if (!ReferenceEquals(_activeNavigation, authored))
+        var showCustomize = ShowsContextualCustomize();
+        if (!ReferenceEquals(_activeNavigation, authored) || _authoredCustomizeVisible != showCustomize)
         {
             _activeNavigation = authored;
+            _authoredCustomizeVisible = showCustomize;
             RestoreLegacyNavigation();
         }
         var route = _services.Navigation.CurrentRoute;
@@ -389,7 +404,7 @@ public sealed class ProductRoot : Grid
                 "import" => _navButtons.First(item => item.Route is ImportRoute).Button,
                 "settings" => _navButtons.First(item => item.Route is SettingsRoute).Button,
                 "activity" => _activityPill,
-                "customize" => _customizeButton,
+                "customize" => showCustomize ? _customizeButton : null,
                 _ => null,
             };
             _legacyNavigation.Visibility = Visibility.Collapsed;
@@ -402,7 +417,7 @@ public sealed class ProductRoot : Grid
         var overlay = plan?.UsesOverlay(route) == true && _customization is null
             && (route is not HomeRoute || stageAspect is > 0);
         _navigatorDock = plan?.Dock ?? "top";
-        var hidden = safeRoute && _customization is null && !ChromeVisible(_shellNavigation.Navigator, _navigatorEdge, _revealChrome);
+        var hidden = safeRoute && _customization is null && (_focusMode || !ChromeVisible(_shellNavigation.Navigator, _navigatorEdge, _revealChrome));
         _navigationContainer.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
         _navigationContainer.Height = plan is not null && !side ? plan.Extent : double.NaN;
         _navigationContainer.Width = side ? plan!.Extent : double.NaN;
@@ -442,7 +457,7 @@ public sealed class ProductRoot : Grid
             _customizeButton?.SetCompact(compact);
         }
         else UpdateResponsiveTopBar(ActualWidth);
-        _navigationRecovery.Visibility = authored is not null && safeRoute && _customization is null && !_shellNavigation.HideSwitch
+        _navigationRecovery.Visibility = authored is not null && safeRoute && _customization is null && !_focusMode && !_shellNavigation.HideSwitch
             ? Visibility.Visible : Visibility.Collapsed;
         var label = _shellNavigation.Native
             ? UI.T("Nav.CustomNavigation", "Custom navigation") : UI.T("Nav.Recovery", "Native navigation");
@@ -532,7 +547,7 @@ public sealed class ProductRoot : Grid
     {
         var protectedRoute = _services.Navigation.CurrentRoute is not (HomeRoute or GalleryRoute or ProfileRoute);
         var visible = (_breadcrumb.Children.Count > 1 || _navigationRecovery?.Visibility == Visibility.Visible)
-            && (protectedRoute || _customization is not null || ChromeVisible(_shellNavigation.Breadcrumb, _breadcrumbEdge, _revealChrome));
+            && (protectedRoute || _customization is not null || !_focusMode && ChromeVisible(_shellNavigation.Breadcrumb, _breadcrumbEdge, _revealChrome));
         var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (_breadcrumbHost.Visibility != visibility) _breadcrumbHost.Visibility = visibility;
         if (_breadcrumb.Visibility != visibility) _breadcrumb.Visibility = visibility;
@@ -653,6 +668,16 @@ public sealed class ProductRoot : Grid
         }
     }
 
+    private bool ShowsContextualCustomize() =>
+        _current is ITopBarCustomizableSurface { CanTopBarCustomize: true }
+        && (_current switch
+        {
+            HomeSurface home => _shellNavigation.ShowsCustomize(CustomizeSurface.Home, home.CustomizePackId),
+            GallerySurface gallery => _shellNavigation.ShowsCustomize(CustomizeSurface.Gallery, gallery.CustomizePackId),
+            ProfileSurface profile => _shellNavigation.ShowsCustomize(CustomizeSurface.Profile, profile.CustomizePackId),
+            _ => _shellNavigation.ShowCustomizeButtons,
+        });
+
     private void UpdateContextualAction()
     {
         ApplyNavigationScene();
@@ -666,7 +691,7 @@ public sealed class ProductRoot : Grid
             var customizationOpen = _customization is not null;
             _customizeButton.Label = customizable.TopBarCustomizeLabel;
             _customizeButton.IsEnabled = !customizationOpen;
-            _customizeButton.Visibility = Visibility.Visible;
+            _customizeButton.Visibility = ShowsContextualCustomize() ? Visibility.Visible : Visibility.Collapsed;
             _customizeButton.SetSelected(customizationOpen);
         }
         else
@@ -744,7 +769,13 @@ public sealed class ProductRoot : Grid
 
     private void Show(AppRoute route)
     {
+        CloseMediaViewer();
         HoverVideoCoordinator.Shared.StopAll();
+        if (_focusMode && !NavigationScenePlan.SupportsRoute(route))
+        {
+            _focusMode = false;
+            foreach (var gallery in _topLevel.Values.OfType<GallerySurface>()) gallery.RefreshCustomizeVisibility();
+        }
         var next = ResolveSurface(route);
         var surfaceChanged = !ReferenceEquals(next, _current);
         if (surfaceChanged)
@@ -768,6 +799,21 @@ public sealed class ProductRoot : Grid
         if (surfaceChanged || next.LastRoute != route)
         {
             next.Activate(route);
+        }
+        if (next is ITopBarCustomizableSurface customizable && next.View.ContextFlyout is null)
+        {
+            var menu = new MenuFlyout();
+            var customize = new MenuFlyoutItem { Text = customizable.TopBarCustomizeLabel };
+            customize.Click += (_, _) =>
+            {
+                if (ReferenceEquals(_current, next) && _customization is null && customizable.CanTopBarCustomize)
+                    customizable.OpenTopBarCustomization();
+            };
+            menu.Items.Add(customize);
+            AddInteractionActions(menu);
+            if (next is ProfileSurface profile) profile.AddContextActions(menu);
+            menu.Opening += (_, _) => customize.IsEnabled = customizable.CanTopBarCustomize && _customization is null;
+            next.View.ContextFlyout = menu;
         }
         ObserveBreadcrumbProfile();
         UpdateBreadcrumb(route);
@@ -892,8 +938,9 @@ public sealed class ProductRoot : Grid
     {
         var theme = ThemeRuntime.Current;
         var duration = theme.Duration("normal");
-        if (duration <= 0)
+        if (duration <= 0 || !_shellNavigation.AnimateNavigation)
         {
+            view.RenderTransform = null;
             view.Opacity = 1;
             return;
         }
@@ -935,6 +982,7 @@ public sealed class ProductRoot : Grid
         _customizationLayer.Visibility = Visibility.Visible;
         SetCustomizationChromeLocked(true);
         _customization.EditorChanged += _ => UpdateCustomizationLayout();
+        _customization.ViewportChanged += UpdateCustomizationLayout;
         _customization.PreviewMediaChanged += UpdatePreviewMedia;
         _current?.SetPreviewSession(_customization.Session);
         _customization.PublishPreviewMedia();
@@ -1002,6 +1050,11 @@ public sealed class ProductRoot : Grid
     private void UpdateCustomizationLayout()
     {
         RefreshFigureOcclusion();
+        var viewportWidth = _customization is { IsEditor: false } center ? center.PreviewViewportWidth : 0;
+        _content.MaxWidth = viewportWidth > 0 ? viewportWidth : double.PositiveInfinity;
+        _content.MaxHeight = viewportWidth > 0 ? _customization!.PreviewViewportHeight : double.PositiveInfinity;
+        _content.HorizontalAlignment = viewportWidth > 0 ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
+        _content.VerticalAlignment = viewportWidth > 0 ? VerticalAlignment.Center : VerticalAlignment.Stretch;
         if (_customization is null)
         {
             _presentationWorkspace.ColumnDefinitions[1].Width = new GridLength(0);
@@ -1046,6 +1099,7 @@ public sealed class ProductRoot : Grid
         // Stop the active surface before the durability drain. Closing may legitimately wait for a
         // safe mutation boundary, but animation/video/native presentation must become cold
         // immediately instead of keeping the laptop hot behind the closing overlay.
+        CloseMediaViewer();
         _current?.Suspend();
         _customization?.SetFigureOccluded(true);
         HoverVideoCoordinator.Shared.StopAll();
@@ -1091,16 +1145,26 @@ public sealed class ProductRoot : Grid
             _ => "icon.status.info",
         };
         var statusIcon = new IconView(icon, 18, tone switch { "success" => "success", "warning" => "warning", "error" => "danger", _ => "info" });
-        var toast = UI.Surface(UI.H(10, statusIcon, UI.Text(message, "body", maxLines: 3)), Material.Deep, 10, 12);
-        toast.MaxWidth = 420;
+        if (_toasts.Children.OfType<Border>().Any(item => Equals(item.Tag, (message, tone)))) return;
+        var body = UI.Grid("auto", "auto,*", statusIcon.At(0, 0), UI.WrappedText(message, "body").Margin(10, 0, 0, 0).At(0, 1));
+        var toast = UI.Surface(body, Material.Deep, 10, 12);
+        toast.Tag = (message, tone);
+        toast.MaxWidth = Math.Max(120, Math.Min(420, ActualWidth - 40));
+        while (_toasts.Children.Count >= 3 && _toasts.Children[0] is Border oldest)
+        {
+            if (_toastTimers.Remove(oldest, out var oldTimer)) oldTimer.Stop();
+            _toasts.Children.Remove(oldest);
+        }
         _toasts.Children.Add(toast);
         UI.AnimateStatusIcon(statusIcon, tone);
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(tone == "error" ? 8 : 4) };
         timer.Tick += (_, _) =>
         {
             timer.Stop();
+            _toastTimers.Remove(toast);
             _toasts.Children.Remove(toast);
         };
+        _toastTimers[toast] = timer;
         timer.Start();
     }
 
@@ -1116,7 +1180,7 @@ public sealed class ProductRoot : Grid
         {
             surface.OnPresentationChanged(args);
         }
-        ApplyNavigationScene();
+        UpdateContextualAction();
     }
 
     private void RegisterAccelerators()
@@ -1154,10 +1218,30 @@ public sealed class ProductRoot : Grid
     private void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
         ResourceGovernor.Shared.NotifyInteraction(InteractionSignal.Keyboard);
+        if (e.Handled) return;
+        if (e.Key == VirtualKey.F10 && (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0) return;
         if (TryHandleShellShortcut(e.Key, settingsShortcut: false)) e.Handled = true;
     }
 
-    internal bool TryHandleShellShortcut(VirtualKey key, bool settingsShortcut)
+    internal bool TryShowContextMenu()
+    {
+        if (_customization is not null || Dialogs.HasOpenDialog || _services.Overlay.HasOverlay || _current is null) return false;
+        for (var element = (XamlRoot is { } xamlRoot ? FocusManager.GetFocusedElement(xamlRoot) : null) as DependencyObject; element is not null; element = VisualTreeHelper.GetParent(element))
+        {
+            if (element is TextBox or RichEditBox or PasswordBox) return false;
+            if (element is FrameworkElement { ContextFlyout: MenuFlyout menu } anchor)
+            {
+                menu.ShowAt(anchor);
+                return true;
+            }
+            if (ReferenceEquals(element, this)) break;
+        }
+        if (_current.View.ContextFlyout is not MenuFlyout surfaceMenu) return false;
+        surfaceMenu.ShowAt(_current.View);
+        return true;
+    }
+
+    internal bool TryHandleShellShortcut(VirtualKey key, bool settingsShortcut, bool searchShortcut = false)
     {
         if (key == VirtualKey.Escape && !settingsShortcut)
         {
@@ -1173,6 +1257,7 @@ public sealed class ProductRoot : Grid
                 _customization.RequestClose();
                 return true;
             }
+            if (_focusMode) { ToggleFocusMode(); return true; }
             if (NavigationScenePlan.SupportsRoute(_services.Navigation.CurrentRoute)
                 && (_shellNavigation.Navigator != ShellVisibility.Visible || _shellNavigation.Breadcrumb != ShellVisibility.Visible))
             {
@@ -1184,12 +1269,14 @@ public sealed class ProductRoot : Grid
         }
 
         if (_customization is not null || Dialogs.HasOpenDialog || _services.Overlay.HasOverlay) return false;
+        if (searchShortcut) return _current is GallerySurface gallery && gallery.TryFocusSearch();
         if (settingsShortcut)
         {
             NavigateTop(new SettingsRoute(SettingsSection.Appearance));
             return true;
         }
         if (key != VirtualKey.F10) return false;
+        if (_focusMode) { ToggleFocusMode(); return true; }
 
         if (NavigationScenePlan.SupportsRoute(_services.Navigation.CurrentRoute)
             && (_navigationContainer.Visibility == Visibility.Collapsed

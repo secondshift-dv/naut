@@ -109,9 +109,28 @@ public sealed class InspectorPanel : IDisposable
             BorderThickness = new Thickness(1, 0, 0, 0),
         };
         View.SizeChanged += (_, args) => _preview.Height = _phone is null
-            ? Math.Clamp(args.NewSize.Height * 0.34, 100, 220)
+            ? Math.Clamp(args.NewSize.Height * 0.30, 64, 220)
             : Math.Clamp(args.NewSize.Height * 0.30, 100, 210);
         _preview.SizeChanged += (_, _) => UpdateImagePreviewTransform();
+        _preview.IsTabStop = true;
+        _preview.DoubleTapped += (_, args) =>
+        {
+            if (_imageControls.Visibility != Visibility.Visible) return;
+            if (_vm.IsActualSize || Math.Abs(_vm.ZoomLevel - 1) > .001) _vm.Fit();
+            else _vm.ActualSize();
+            args.Handled = true;
+        };
+        _preview.KeyDown += (_, args) =>
+        {
+            var command = args.Key switch
+            {
+                Windows.System.VirtualKey.Left => _vm.PreviousCommand,
+                Windows.System.VirtualKey.Right => _vm.NextCommand,
+                _ => null,
+            };
+            if (command?.CanExecute(null) == true) { command.Execute(null); args.Handled = true; }
+        };
+        _preview.Tapped += (_, _) => _preview.Focus(FocusState.Pointer);
         View.Unloaded += (_, _) => StopAnimation();
         ReducedMotionAuthority.Changed += OnReducedMotionChanged;
         ResourceGovernor.Shared.Changed += OnPlaybackBudgetChanged;
@@ -231,7 +250,9 @@ public sealed class InspectorPanel : IDisposable
     private void Render()
     {
         _title.Text = _vm.FileName;
+        _title.Tip(_vm.FileName);
         _favorite.Tip(_vm.FavoriteToggleTooltip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_favorite, _vm.FavoriteToggleTooltip);
         _deleteMedia.IsEnabled = _vm.CanMoveToTrash && !_deletingMedia;
         if (_favorite.Content is IconView favoriteIcon)
         {

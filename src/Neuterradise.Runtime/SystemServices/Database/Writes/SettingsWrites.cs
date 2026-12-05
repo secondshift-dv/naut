@@ -33,6 +33,12 @@ public sealed class SettingsWrites
         CancellationToken cancellationToken = default) =>
         await SetSettingAsync(key, valueJson, activityEntry, null, cancellationToken).ConfigureAwait(false);
 
+    public async Task SetProfilePinnedAsync(Guid profileId, bool value, CancellationToken cancellationToken = default)
+    {
+        using var admission = _mutationAdmission.Enter(nameof(SetProfilePinnedAsync));
+        await SetSettingAsync("gallery.pin." + DbGuid.Format(profileId), value ? "true" : "false", null, profileId, cancellationToken).ConfigureAwait(false);
+    }
+
     internal async Task SetProfileMediaFavoritesAsync(Guid profileId, bool value)
     {
         using var admission = _mutationAdmission.Enter(nameof(SetProfileMediaFavoritesAsync));

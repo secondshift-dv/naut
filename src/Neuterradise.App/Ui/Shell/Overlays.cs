@@ -87,6 +87,16 @@ public sealed class DialogService(ProductRoot root)
         return scrim;
     }
 
+    public FrameworkElement ShowImmersive(FrameworkElement content, Action onDismiss)
+    {
+        ArgumentNullException.ThrowIfNull(onDismiss);
+        root.OverlayLayer.Children.Add(content);
+        root.OverlayLayer.Visibility = Visibility.Visible;
+        _openDialogs.Add(new DialogEntry(content, onDismiss));
+        Changed?.Invoke();
+        return content;
+    }
+
     public void Close(FrameworkElement dialog, Action? after = null)
     {
         Remove(dialog);

@@ -49,6 +49,7 @@ public sealed class MediaCardView : Grid, IDisposable
     private readonly Action<MediaGridCardViewModel>? _onFavorite;
     private readonly Action<MediaGridCardViewModel>? _onOpen;
     private readonly Action<MediaGridCardViewModel>? _onInspect;
+    private readonly Action<MediaGridCardViewModel, bool>? _onSelect;
     private MediaGridCardViewModel? _card;
     private MediaLayoutDefinition _layout;
     private IReadOnlyDictionary<string, ComponentVisualStyle>? _appliedVisuals;
@@ -58,12 +59,14 @@ public sealed class MediaCardView : Grid, IDisposable
         MediaLayoutDefinition layout,
         Action<MediaGridCardViewModel>? onFavorite = null,
         Action<MediaGridCardViewModel>? onOpen = null,
-        Action<MediaGridCardViewModel>? onInspect = null)
+        Action<MediaGridCardViewModel>? onInspect = null,
+        Action<MediaGridCardViewModel, bool>? onSelect = null)
     {
         _layout = layout;
         _onFavorite = onFavorite;
         _onOpen = onOpen;
         _onInspect = onInspect;
+        _onSelect = onSelect;
 
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -551,6 +554,13 @@ public sealed class MediaCardView : Grid, IDisposable
             return;
         }
 
+        if (_onSelect is not null && (e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control)
+            || e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Shift)))
+        {
+            _onSelect(card, e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Shift));
+            e.Handled = true;
+            return;
+        }
         if (_onOpen is not null)
         {
             HoverVideoCoordinator.Shared.StopAll();

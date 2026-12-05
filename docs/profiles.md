@@ -41,6 +41,8 @@ Media Grid and the Profile media pickers show the current Vault filename, fallin
 
 The image Inspector remembers your zoom, Fit, or Actual size setting for each image in the Profile. Model previews in the Inspector are static. Open the Profile's [3D Figure](figures.md) to rotate, pan, or zoom a model.
 
+Use Ctrl-click or Shift-click to select media within the current page and apply bulk favorite changes. Open Quick Preview from the media context menu to browse adjacent items across pages using the original filter and sort. Slideshow supports shuffle, loop, fit/fill, transitions and optional model skipping; original videos play with audio, and closing the slideshow restores the Profile viewport. Removing a Favorite in Quick Preview keeps navigation available within the filtered collection.
+
 ## Editing, notes and removal
 
 Use **Edit details** for Profile identity fields. Names can include emoji. A rejected name leaves your edits open with the reason. Renaming without editing Overview preserves its latest saved text. Edit details retains concurrent changes to untouched fields and refuses conflicting changes to the same field while keeping your draft open. Private-note edits also check the original note. After an accepted rename, Naut updates managed filenames and any model package folder in the background. Managed NORMAL Profiles can mirror Overview and Private Note into readable UTF-8 files in the Vault. External changes are reviewed explicitly rather than silently overwriting Naut's catalog. Because these files are plaintext, protect the filesystem and Vault backup accordingly.

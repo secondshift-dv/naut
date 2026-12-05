@@ -30,7 +30,8 @@ public sealed record GalleryOriginState(
     int PageSize,
     Guid? SelectedProfileId = null,
     Guid? AnchorProfileId = null,
-    double AnchorOffsetDip = 0);
+    double AnchorOffsetDip = 0,
+    double AnchorHorizontalOffsetDip = 0);
 
 public sealed record GalleryRoute(GalleryOriginState? Origin = null) : AppRoute;
 
@@ -66,7 +67,8 @@ public sealed record SettingsRoute(
 public sealed record ProfileRoute(
     Guid ProfileId,
     MediaOriginState? Origin = null,
-    Guid? InspectMediaId = null) : AppRoute;
+    Guid? InspectMediaId = null,
+    bool EditOnOpen = false) : AppRoute;
 
 public sealed record MediaOriginState(
     Guid ProfileId,

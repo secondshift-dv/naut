@@ -38,6 +38,8 @@ public static class ScrollInteraction
     {
         Attach(viewer);
         var state = Attached.GetValue(viewer, static current => new State(current));
+        if (state.AxisConfigured && state.Horizontal == horizontal) return;
+        state.AxisConfigured = true;
         state.ReleaseThumb();
         state.Horizontal = horizontal;
         state.NeedsThumb = true;
@@ -60,6 +62,7 @@ public static class ScrollInteraction
         private bool _indicatorsQueued;
         private Thumb? _thumb;
 
+        public bool AxisConfigured { get; set; }
         public bool Horizontal { get; set; }
         public bool NeedsThumb { get; set; } = true;
 

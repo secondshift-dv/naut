@@ -43,6 +43,10 @@ public sealed partial class CustomizationCenter : IDisposable
     private readonly StackPanel _editor = UI.V(10);
     private readonly TextBlock _status = UI.WrappedText(string.Empty, "caption");
     private readonly Button _apply;
+    private readonly Button _undo;
+    private readonly Button _redo;
+    private readonly Button _compare;
+    private int _viewportWidth;
     private string _category;
     private string? _slot;
     private string _group = string.Empty;
@@ -100,8 +104,11 @@ public sealed partial class CustomizationCenter : IDisposable
         }
 
         _apply = UI.Button(UI.T("Customize.SaveChanges", "Save changes"), () => Run(ApplyAsync(), "CustomizationCenter.ApplyAsync", UI.T("Customize.SaveFailed", "Could not save. Nothing was changed.")), ButtonKind.Primary);
+        _undo = UI.Button(UI.T("Customize.History.Undo", "Undo"), _session.Undo, ButtonKind.Ghost);
+        _redo = UI.Button(UI.T("Customize.History.Redo", "Redo"), _session.Redo, ButtonKind.Ghost);
+        _compare = UI.Button(UI.T("Customize.History.Before", "Before"), () => _session.ShowBaseline(!_session.IsShowingBaseline), ButtonKind.Ghost);
         _workspace = new CustomizationWorkspaceView(_subjectText, _slotTabs, _preview, _scopeBar, _editor,
-            _status, _apply, RequestClose, RequestCancel, ReturnToInspector, _inspector, _cardOnly);
+            _status, _apply, UI.Wrap(4, _undo, _redo, _compare), RequestClose, RequestCancel, ReturnToInspector, _inspector, _cardOnly);
         _root.Children.Add(_workspace.View);
         PresentationEffects.SetPreviewScope(_root, () => _session.IsClosed ? null : _session);
         _root.SizeChanged += (_, args) => UpdatePreviewHeight(args.NewSize.Height);
@@ -120,6 +127,9 @@ public sealed partial class CustomizationCenter : IDisposable
     public FrameworkElement View => _root;
     public PreviewSession Session => _session;
     public event Action<bool>? EditorChanged;
+    public event Action? ViewportChanged;
+    public int PreviewViewportWidth => _viewportWidth;
+    public int PreviewViewportHeight => _viewportWidth switch { 800 => 500, 1366 => 768, _ => 0 };
     public event Action<ImageRef?, string?, ImageRef?>? PreviewMediaChanged;
     public bool IsEditor => _dedicatedEditor;
     public void SetFigureOccluded(bool occluded) => _profilePreviewFigure.SetOccluded(occluded);
@@ -348,12 +358,12 @@ public sealed partial class CustomizationCenter : IDisposable
             RenderInspector();
             return;
         }
-        if (slot is PresentationSlots.ProfileCover or PresentationSlots.ProfileBanner)
+        if (slot is null or PresentationSlots.ProfileCover or PresentationSlots.ProfileBanner)
         {
             SyncSourcePreviews();
             PublishPreviewMedia();
         }
-        if (slot == nameof(ProfileMediaSources.FigureMediaId))
+        if (slot is null || slot == nameof(ProfileMediaSources.FigureMediaId))
         {
             _figureEnabledDraft = _session.ProfileWorking?.Sources?.FigureMediaId is not null;
             _rememberedFigureId = _session.ProfileWorking?.Sources?.FigureMediaId ?? _rememberedFigureId;
@@ -379,11 +389,22 @@ public sealed partial class CustomizationCenter : IDisposable
         {
             _coverSource = _committedCoverSource;
         }
+        else
+        {
+            var candidate = _subject?.CoverCandidates.FirstOrDefault(item => item.MediaId == working.CoverMediaId
+                && item.TimestampMilliseconds == profile.Overrides.CoverVideoTimestampMilliseconds);
+            _coverSource = ImageRef.FromPath(candidate?.PreviewPath, 800);
+        }
 
         if (working.BannerMediaId == original.BannerMediaId)
         {
             _bannerSource = _committedBannerSource;
             _bannerVideoPath = _committedBannerVideoPath;
+        }
+        else
+        {
+            _bannerSource = null;
+            _bannerVideoPath = null;
         }
 
         SyncBannerPreviewFromWorkingSource();
@@ -480,13 +501,14 @@ public sealed partial class CustomizationCenter : IDisposable
     private void RenderInspector()
     {
         _inspector.Children.Clear();
-        if (_cardOnly) return;
+        if (_cardOnly || _session.IsShowingBaseline) return;
         if (_session.Context.ProfileId is not null && _subject is null)
         {
             _inspector.Children.Add(UI.Text(UI.T("Customize.Loading.ProfileCard", "Loading this Profile's card…"), "body-muted"));
             return;
         }
 
+        _inspector.Children.Add(ViewportPicker());
         if (_category is CustomizationCategories.Home or CustomizationCategories.Profile)
             _inspector.Children.Add(PackPicker());
 
@@ -557,12 +579,45 @@ public sealed partial class CustomizationCenter : IDisposable
         }
     }
 
+    private FrameworkElement ViewportPicker()
+    {
+        var row = UI.Wrap(4);
+        foreach (var (width, label) in new[]
+        {
+            (0, UI.T("Customize.Viewport.Current", "Current size")),
+            (800, UI.T("Customize.Viewport.Compact", "Compact") + " 800 × 500"),
+            (1366, UI.T("Customize.Viewport.Wide", "Wide") + " 1366 × 768"),
+        })
+        {
+            row.Children.Add(UI.Tab(label, _viewportWidth == width, () =>
+            {
+                if (_viewportWidth == width) return;
+                _viewportWidth = width;
+                ViewportChanged?.Invoke();
+                RenderInspector();
+            }));
+        }
+        return UI.V(4, UI.Text(UI.T("Customize.Viewport.Title", "Preview viewport"), "control"),
+            row, UI.WrappedText(UI.T("Customize.Viewport.Help", "Preview is limited by the available window space."), "caption"));
+    }
+
     private void UpdateStatus()
     {
-        _status.Text = _session.HasChanges
-            ? UI.T("Customize.Previewing", "Previewing changes. Nothing is saved until Save changes.")
-            : UI.T("Customize.NoChanges", "No changes.");
-        _apply.IsEnabled = _session.HasChanges && !_session.IsClosed && !_saving;
+        _status.Text = _session.IsShowingBaseline
+            ? UI.T("Customize.History.Committed", "Showing committed appearance.")
+            : _session.HasChanges
+                ? UI.T("Customize.Previewing", "Previewing changes. Nothing is saved until Save changes.")
+                : UI.T("Customize.NoChanges", "No changes.");
+        var ready = !_saving && !_session.IsClosed && (_session.Context.ProfileId is null || _subject is not null);
+        _undo.IsEnabled = ready && _session.CanUndo;
+        _redo.IsEnabled = ready && _session.CanRedo;
+        _compare.IsEnabled = ready && (_session.HasChanges || _session.IsShowingBaseline);
+        var compareLabel = _session.IsShowingBaseline ? UI.T("Customize.History.After", "After") : UI.T("Customize.History.Before", "Before");
+        if (_compare.Content is TextBlock compareText) compareText.Text = compareLabel;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_compare, compareLabel);
+        _apply.IsEnabled = ready && _session.HasChanges && !_session.IsShowingBaseline;
+        _preview.IsHitTestVisible = !_session.IsShowingBaseline;
+        _slotTabs.Visibility = _session.IsShowingBaseline ? Visibility.Collapsed : Visibility.Visible;
     }
 
     // ---------------------------------------------------------------- scope bar
@@ -570,6 +625,7 @@ public sealed partial class CustomizationCenter : IDisposable
     private void RenderScopeBar()
     {
         _scopeBar.Children.Clear();
+        if (_session.IsShowingBaseline) return;
         if (_figureEditorOpen)
         {
             _scopeBar.Children.Add(UI.Text(UI.T("Customize.Figure.Title", "3D Figure"), "control"));
@@ -614,6 +670,7 @@ public sealed partial class CustomizationCenter : IDisposable
     private void RenderEditor()
     {
         _editor.Children.Clear();
+        if (_session.IsShowingBaseline) return;
         if (_figureEditorOpen)
         {
             _editor.Children.Add(FigureEditor());
@@ -726,6 +783,8 @@ public sealed partial class CustomizationCenter : IDisposable
         }
 
         _saving = true;
+        if (_session.IsShowingBaseline) _session.ShowBaseline(false);
+        _undo.IsEnabled = _redo.IsEnabled = _compare.IsEnabled = false;
         _apply.IsEnabled = false;
         _editor.IsHitTestVisible = false;
         _slotTabs.IsHitTestVisible = false;
@@ -758,6 +817,10 @@ public sealed partial class CustomizationCenter : IDisposable
         finally
         {
             _saving = false;
+            var ready = !_session.IsClosed && (_session.Context.ProfileId is null || _subject is not null);
+            _undo.IsEnabled = ready && _session.CanUndo;
+            _redo.IsEnabled = ready && _session.CanRedo;
+            _compare.IsEnabled = ready && _session.HasChanges;
             _editor.IsHitTestVisible = !_session.IsClosed;
             _slotTabs.IsHitTestVisible = !_session.IsClosed;
             _inspector.IsHitTestVisible = !_session.IsClosed;

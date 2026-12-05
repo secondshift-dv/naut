@@ -85,11 +85,86 @@ public sealed record UpdateConfiguration(
 /// </summary>
 public sealed record ShellNavigationConfiguration(bool Native = false, ShellVisibility Navigator = ShellVisibility.Visible, ShellVisibility Breadcrumb = ShellVisibility.Visible, bool HideSwitch = false)
 {
+    public bool AnimateNavigation { get; init; } = true;
+    public InteractionShortcuts Shortcuts { get; init; } = new();
+    public int WorkspaceGalleryPageSize { get; init; } = Neuterradise.App.Gallery.GalleryPageSizes.Default;
+    public WorkspaceAppearance? CustomWorkspace { get; init; }
+    public bool ShowCustomizeButtons { get; init; } = true;
+    public bool ShowHomeCustomize { get; init; } = true;
+    public bool ShowGalleryCustomize { get; init; } = true;
+    public bool ShowCardCustomize { get; init; } = true;
+    public bool ShowProfileCustomize { get; init; } = true;
+    public Dictionary<string, PackCustomizeVisibility>? PackCustomize { get; init; }
+    [JsonIgnore]
+    public bool ShowsCardCustomize => ShowsCustomize(CustomizeSurface.Card);
+
+    public bool ShowsCustomize(CustomizeSurface surface, string? packId = null)
+    {
+        if (!ShowCustomizeButtons) return false;
+        var preference = packId is not null ? PackCustomize?.GetValueOrDefault(packId) : null;
+        return surface switch
+        {
+            CustomizeSurface.Home => preference?.Home ?? ShowHomeCustomize,
+            CustomizeSurface.Gallery => preference?.Gallery ?? ShowGalleryCustomize,
+            CustomizeSurface.Card => preference?.Card ?? ShowCardCustomize,
+            CustomizeSurface.Profile => preference?.Profile ?? ShowProfileCustomize,
+            _ => false,
+        };
+    }
+
+    public ShellNavigationConfiguration WithPackCustomize(string packId, PackCustomizeVisibility preference)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(packId);
+        var next = PackCustomize is null ? new Dictionary<string, PackCustomizeVisibility>(StringComparer.Ordinal) : new(PackCustomize, StringComparer.Ordinal);
+        if (preference == new PackCustomizeVisibility()) next.Remove(packId);
+        else next[packId] = preference;
+        return this with { PackCustomize = next.Count == 0 ? null : next };
+    }
+
     public ShellNavigationConfiguration Normalize() => this with
     {
+        Shortcuts = (Shortcuts ?? new()).Normalize(),
+        WorkspaceGalleryPageSize = Neuterradise.App.Gallery.GalleryPageSizes.Normalize(WorkspaceGalleryPageSize),
+        CustomWorkspace = CustomWorkspace?.Normalize(),
         Navigator = Enum.IsDefined(Navigator) ? Navigator : ShellVisibility.Visible,
         Breadcrumb = Enum.IsDefined(Breadcrumb) ? Breadcrumb : ShellVisibility.Visible,
     };
+}
+
+public enum CustomizeSurface { Home, Gallery, Card, Profile }
+
+public sealed record PackCustomizeVisibility(bool? Home = null, bool? Gallery = null, bool? Card = null, bool? Profile = null);
+
+public sealed record WorkspaceAppearance(
+    bool Native = false, ShellVisibility Navigator = ShellVisibility.Visible, ShellVisibility Breadcrumb = ShellVisibility.Visible,
+    bool HideSwitch = false, bool ShowCustomize = true, bool Home = true, bool Gallery = true, bool Card = true, bool Profile = true,
+    bool Animate = true, int PageSize = 48)
+{
+    public static WorkspaceAppearance Capture(ShellNavigationConfiguration value) => new(value.Native, value.Navigator,
+        value.Breadcrumb, value.HideSwitch, value.ShowCustomizeButtons, value.ShowHomeCustomize, value.ShowGalleryCustomize,
+        value.ShowCardCustomize, value.ShowProfileCustomize, value.AnimateNavigation, value.WorkspaceGalleryPageSize);
+
+    public WorkspaceAppearance Normalize() => this with
+    {
+        Navigator = Enum.IsDefined(Navigator) ? Navigator : ShellVisibility.Visible,
+        Breadcrumb = Enum.IsDefined(Breadcrumb) ? Breadcrumb : ShellVisibility.Visible,
+        PageSize = Neuterradise.App.Gallery.GalleryPageSizes.Normalize(PageSize),
+    };
+
+    public ShellNavigationConfiguration Apply(ShellNavigationConfiguration target) => target with
+    {
+        Native = Native, Navigator = Navigator, Breadcrumb = Breadcrumb, HideSwitch = HideSwitch,
+        ShowCustomizeButtons = ShowCustomize, ShowHomeCustomize = Home, ShowGalleryCustomize = Gallery,
+        ShowCardCustomize = Card, ShowProfileCustomize = Profile, AnimateNavigation = Animate,
+        WorkspaceGalleryPageSize = PageSize,
+    };
+}
+
+public sealed record InteractionShortcuts(string Palette = "K", string History = "H", string Focus = "J")
+{
+    public static IReadOnlyList<string> Choices { get; } = Array.AsReadOnly(new[] { "K", "H", "J", "L", "U", "Y" });
+    public InteractionShortcuts Normalize() => Choices.Contains(Palette) && Choices.Contains(History) && Choices.Contains(Focus)
+        && new[] { Palette, History, Focus }.Distinct().Count() == 3 ? this : new();
 }
 
 public enum ShellVisibility { Visible, AutoHide, Hidden }

@@ -183,6 +183,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         Services.OpenCustomization(CustomizationCategories.Home, Context);
 
     private PresentationContext Context => new("home");
+    internal string CustomizePackId => ResolvePresentation(PresentationSlots.HomeLayout, Context).Ref.PackId;
 
     private void UpdateNotice()
     {

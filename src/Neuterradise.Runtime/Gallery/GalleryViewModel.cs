@@ -529,7 +529,8 @@ public sealed class GalleryViewModel : ScreenStateViewModel, IDisposable
         MaxRating: _maxRating,
         RelatedToProfileId: _relatedToProfileId,
         HasSharedMedia: _hasSharedMedia ? true : null,
-        KindFilter: _profileKindFilter);
+        KindFilter: _profileKindFilter,
+        PrioritizePinned: true);
 
     public void ApplyFacets(GalleryFacets facets)
     {
@@ -900,7 +901,7 @@ public sealed class GalleryViewModel : ScreenStateViewModel, IDisposable
         RaisePropertyChanged(nameof(IsEmptyLibrary));
     }
 
-    public void OpenProfile(Guid profileId, GalleryOriginState? origin = null)
+    public void OpenProfile(Guid profileId, GalleryOriginState? origin = null, bool editOnOpen = false)
     {
         if (profileId == Guid.Empty)
         {
@@ -908,7 +909,20 @@ public sealed class GalleryViewModel : ScreenStateViewModel, IDisposable
         }
 
         _navigation?.UpdateCurrentRoute(new GalleryRoute(origin ?? BuildOrigin()));
-        _navigation?.Navigate(new ProfileRoute(profileId));
+        _navigation?.Navigate(new ProfileRoute(profileId, EditOnOpen: editOnOpen));
+    }
+
+    public async Task SetProfileFavoriteAsync(Guid profileId, bool desired)
+    {
+        if (_catalog is null) return;
+        var detail = await _catalog.ProfileReads.GetDetailAsync(profileId).ConfigureAwait(true);
+        if (detail is null || detail.TrashedAtUtc is not null || detail.Kind != ProfileKind.Normal)
+            throw new InvalidOperationException("Profile is not available for editing.");
+        if (detail.IsFavorite == desired) return;
+        var result = await new ProfileOperations(_catalog).UpdateProfileMetadataAsync(new UpdateProfileMetadataRequest(
+            detail.ProfileId, detail.RowVersion, detail.CategoryId, detail.AssignedTags.Select(tag => tag.TagId).ToArray(),
+            detail.Rating, desired, detail.Overview, detail.Notes)).ConfigureAwait(true);
+        if (!result.IsSuccess) throw new InvalidOperationException(result.UserMessage);
     }
 
     public void SelectProfile(Guid? profileId)
@@ -931,7 +945,8 @@ public sealed class GalleryViewModel : ScreenStateViewModel, IDisposable
     /// Captures the current search/filter/sort/page/page-size state so it can be restored
     /// verbatim when the user navigates back to Gallery from a Profile.
     /// </summary>
-    public GalleryOriginState BuildOrigin(Guid? anchorProfileId = null, double anchorOffsetDip = 0) => new(
+    public GalleryOriginState BuildOrigin(Guid? anchorProfileId = null, double anchorOffsetDip = 0,
+        double anchorHorizontalOffsetDip = 0) => new(
         SearchText: string.IsNullOrWhiteSpace(_searchText) ? null : _searchText,
         CategoryId: ActiveCategoryId,
         TagId: ActiveTagId,
@@ -950,7 +965,8 @@ public sealed class GalleryViewModel : ScreenStateViewModel, IDisposable
         PageSize: _pageSize,
         SelectedProfileId: _selectedProfileId,
         AnchorProfileId: anchorProfileId,
-        AnchorOffsetDip: anchorOffsetDip);
+        AnchorOffsetDip: anchorOffsetDip,
+        AnchorHorizontalOffsetDip: anchorHorizontalOffsetDip);
 
     public void RestoreOrigin(GalleryOriginState origin)
     {

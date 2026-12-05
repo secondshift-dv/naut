@@ -14,6 +14,12 @@ public sealed class PaginationBar : IDisposable
     private readonly Func<int> _readPageSize;
     private readonly Action<int> _goToPage;
     private readonly StackPanel _navigation = UI.H(4);
+    private readonly StackPanel _pageNumbers = UI.H(4);
+    private Button _first = null!;
+    private Button _previous = null!;
+    private Button _next = null!;
+    private Button _last = null!;
+    private (int Current, int Total, bool Compact)? _navigationState;
     private readonly TextBlock _rangeText = UI.Text(string.Empty, "metadata");
     private readonly ComboBox _pageSize;
     private readonly Border _balancer = new();
@@ -45,6 +51,7 @@ public sealed class PaginationBar : IDisposable
             MinHeight = 28,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_pageSize, UI.T("Pager.PageSize", "Per page"));
         _pageSize.SelectionChanged += (_, _) =>
         {
             if (!_syncing && _pageSize.SelectedItem is int value)
@@ -53,26 +60,32 @@ public sealed class PaginationBar : IDisposable
             }
         };
 
-        var left = UI.H(
+        var left = UI.Wrap(
             10,
             _rangeText.Align(vertical: VerticalAlignment.Center),
             UI.Text(UI.T("Pager.PageSize", "Per page"), "caption", "textMuted").Align(vertical: VerticalAlignment.Center),
             _pageSize);
         left.VerticalAlignment = VerticalAlignment.Center;
         _navigation.VerticalAlignment = VerticalAlignment.Center;
-        left.SizeChanged += (_, _) => _balancer.Width = left.ActualWidth;
+        left.SizeChanged += (_, _) =>
+        {
+            if (_balancer.Visibility == Visibility.Visible) _balancer.Width = left.ActualWidth;
+        };
+        RebuildNavigationShell();
         View = UI.Grid("auto,auto", "*,auto,*",
             left.At(0, 0),
             _navigation.At(0, 1),
             _balancer.Align(HorizontalAlignment.Right, VerticalAlignment.Center).At(0, 2));
         View.SizeChanged += (_, args) =>
         {
-            var narrow = args.NewSize.Width < 620;
+            var narrow = args.NewSize.Width < 800;
             left.At(0, 0, columnSpan: narrow ? 3 : 1);
             _navigation.At(narrow ? 1 : 0, narrow ? 0 : 1, columnSpan: narrow ? 3 : 1);
+            left.HorizontalAlignment = narrow ? HorizontalAlignment.Center : HorizontalAlignment.Left;
             _navigation.HorizontalAlignment = HorizontalAlignment.Center;
             _balancer.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-            var compact = args.NewSize.Width < 420;
+            if (!narrow) _balancer.Width = left.ActualWidth;
+            var compact = args.NewSize.Width < 450;
             if (_compact != compact)
             {
                 _compact = compact;
@@ -91,6 +104,7 @@ public sealed class PaginationBar : IDisposable
         _overlayStyle = overlay;
         if (overlay) UI.StyleOverlayControl(_pageSize);
         else ThemeRuntime.Current.TrackControlFamily(_pageSize, "input");
+        RebuildNavigationShell();
         Refresh();
     }
 
@@ -101,7 +115,8 @@ public sealed class PaginationBar : IDisposable
         _syncing = true;
         try
         {
-            _rangeText.Text = _range();
+            var range = _range();
+            if (_rangeText.Text != range) _rangeText.Text = range;
             var desiredSize = _readPageSize();
             if (_pageSize.SelectedItem is not int selectedSize || selectedSize != desiredSize)
             {
@@ -113,12 +128,14 @@ public sealed class PaginationBar : IDisposable
             _syncing = false;
         }
 
-        _navigation.Children.Clear();
-
-        var current = Math.Clamp(_page(), 1, Math.Max(1, _pages()));
         var total = Math.Max(1, _pages());
-        _navigation.Children.Add(PageButton("«", UI.T("Pager.First", "First"), 1, current > 1));
-        _navigation.Children.Add(PageButton("‹", UI.T("Pager.Previous", "Previous"), current - 1, current > 1));
+        var current = Math.Clamp(_page(), 1, total);
+        var state = (current, total, _compact);
+        if (_navigationState == state) return;
+        _navigationState = state;
+        _first.IsEnabled = _previous.IsEnabled = current > 1;
+        _next.IsEnabled = _last.IsEnabled = current < total;
+        _pageNumbers.Children.Clear();
 
         foreach (var value in (_compact ? new[] { current } : VisiblePages(current, total)))
         {
@@ -129,23 +146,25 @@ public sealed class PaginationBar : IDisposable
                 ellipsis.TextAlignment = TextAlignment.Center;
                 ellipsis.HorizontalAlignment = HorizontalAlignment.Center;
                 ellipsis.VerticalAlignment = VerticalAlignment.Center;
-                _navigation.Children.Add(ellipsis);
+                _pageNumbers.Children.Add(ellipsis);
                 continue;
             }
 
             if (value == current)
             {
                 var selectedText = UI.Text(
-                    current.ToString(System.Globalization.CultureInfo.CurrentCulture),
+                    _compact ? UI.F("Customize.MediaPage", "{0} / {1}", current, total)
+                        : current.ToString(System.Globalization.CultureInfo.CurrentCulture),
                     "control",
                     "textOnAccent");
                 selectedText.TextAlignment = TextAlignment.Center;
                 selectedText.HorizontalAlignment = HorizontalAlignment.Center;
                 selectedText.VerticalAlignment = VerticalAlignment.Center;
-                _navigation.Children.Add(new Border
+                _pageNumbers.Children.Add(new Border
                 {
                     Child = selectedText,
-                    Width = 28,
+                    MinWidth = 28,
+                    Padding = new Thickness(5, 0, 5, 0),
                     Height = 28,
                     CornerRadius = new CornerRadius(8),
                     Background = ThemeRuntime.Current.Brush(_overlayStyle ? "#FFDB2B8D" : "accent"),
@@ -155,29 +174,40 @@ public sealed class PaginationBar : IDisposable
             }
             else
             {
-                _navigation.Children.Add(PageButton(
+                _pageNumbers.Children.Add(PageButton(
                     value.ToString(System.Globalization.CultureInfo.CurrentCulture),
                     UI.F("Pager.GoTo", "Go to page {0}", value),
-                    value,
-                    true));
+                    () => value));
             }
         }
-
-        _navigation.Children.Add(PageButton("›", UI.T("Pager.Next", "Next"), current + 1, current < total));
-        _navigation.Children.Add(PageButton("»", UI.T("Pager.Last", "Last"), total, current < total));
     }
-    private Button PageButton(string text, string tooltip, int page, bool enabled)
+
+    private void RebuildNavigationShell()
     {
-        var button = UI.Button(text, () => _goToPage(page), ButtonKind.Ghost);
+        _navigationState = null;
+        _navigation.Children.Clear();
+        _first = PageButton("«", UI.T("Pager.First", "First"), () => 1);
+        _previous = PageButton("‹", UI.T("Pager.Previous", "Previous"), () => _page() - 1);
+        _next = PageButton("›", UI.T("Pager.Next", "Next"), () => _page() + 1);
+        _last = PageButton("»", UI.T("Pager.Last", "Last"), _pages);
+        _navigation.Children.Add(_first);
+        _navigation.Children.Add(_previous);
+        _navigation.Children.Add(_pageNumbers);
+        _navigation.Children.Add(_next);
+        _navigation.Children.Add(_last);
+    }
+
+    private Button PageButton(string text, string tooltip, Func<int> page)
+    {
+        var button = UI.Button(text, () => _goToPage(page()), ButtonKind.Ghost);
         if (_overlayStyle) UI.StyleOverlayControl(button);
-        button.IsEnabled = enabled;
-        button.Width = 28;
         button.MinWidth = 28;
         button.Height = 28;
         button.MinHeight = 28;
-        button.Padding = new Thickness(0);
+        button.Padding = new Thickness(4, 0, 4, 0);
         button.VerticalAlignment = VerticalAlignment.Center;
         ToolTipService.SetToolTip(button, tooltip);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, tooltip);
         return button;
     }
 

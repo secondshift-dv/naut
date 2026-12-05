@@ -553,6 +553,7 @@ public sealed partial class CustomizationCenter
     {
         if (sender is not FrameworkElement surface || !e.GetCurrentPoint(surface).Properties.IsLeftButtonPressed) return;
         _dragging = surface.CapturePointer(e.Pointer);
+        if (_dragging) _session.BeginEditGroup();
         _framingPointerId = _dragging ? e.Pointer.PointerId : null;
         _dragPoint = e.GetCurrentPoint(surface).Position;
         UpdateFramingFeedback();
@@ -585,6 +586,7 @@ public sealed partial class CustomizationCenter
         if (_framingPointerId != e.Pointer.PointerId) return;
         var wasDragging = _dragging;
         _dragging = false;
+        _session.EndEditGroup();
         _framingPointerId = null;
         if (sender is FrameworkElement surface && wasDragging) surface.ReleasePointerCapture(e.Pointer);
         UpdateFramingFeedback();

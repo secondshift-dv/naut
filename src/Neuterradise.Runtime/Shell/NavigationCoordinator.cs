@@ -13,8 +13,14 @@ public sealed class NavigationCoordinator
     public const int MaxBackStackEntries = 50;
     private readonly List<AppRoute> _backStack = [];
     private readonly List<AppRoute> _forwardStack = [];
+    private readonly List<Guid> _recentProfiles = [];
+    public IReadOnlyList<Guid> RecentProfiles => _recentProfiles.AsReadOnly();
     private AppRoute _currentRoute;
-    public NavigationCoordinator(AppRoute? initialRoute = null) => _currentRoute = initialRoute ?? new HomeRoute();
+    public NavigationCoordinator(AppRoute? initialRoute = null)
+    {
+        _currentRoute = initialRoute ?? new HomeRoute();
+        if (_currentRoute is ProfileRoute profile) _recentProfiles.Add(profile.ProfileId);
+    }
     public event EventHandler<NavigationChangedEventArgs>? Navigated;
     public AppRoute CurrentRoute => _currentRoute;
     public bool CanGoBack => _backStack.Count > 0;
@@ -77,6 +83,12 @@ public sealed class NavigationCoordinator
     private void Transition(AppRoute route, NavigationKind kind)
     {
         var previous = _currentRoute; _currentRoute = route;
+        if (route is ProfileRoute profile)
+        {
+            _recentProfiles.Remove(profile.ProfileId);
+            _recentProfiles.Insert(0, profile.ProfileId);
+            if (_recentProfiles.Count > MaxBackStackEntries) _recentProfiles.RemoveAt(_recentProfiles.Count - 1);
+        }
         Navigated?.Invoke(this, new NavigationChangedEventArgs(previous, route, kind));
     }
 }

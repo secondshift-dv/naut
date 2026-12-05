@@ -18,9 +18,10 @@ internal sealed class CustomizationWorkspaceView
     private readonly StackPanel _fixedPreviewContent = new() { Spacing = 10, Visibility = Visibility.Collapsed };
     private readonly FrameworkElement _tabs;
     private readonly FrameworkElement _preview;
+    private bool _pinPreviewRequested;
 
     public CustomizationWorkspaceView(TextBlock subject, FrameworkElement tabs, FrameworkElement preview,
-        FrameworkElement scope, FrameworkElement editor, TextBlock status, Button save, Action close, Action cancel, Action back,
+        FrameworkElement scope, FrameworkElement editor, TextBlock status, Button save, FrameworkElement history, Action close, Action cancel, Action back,
         FrameworkElement inspector, bool cardOnly)
     {
         var header = UI.Grid("auto", "*,auto",
@@ -30,7 +31,7 @@ internal sealed class CustomizationWorkspaceView
         _backButton = UI.Button(UI.T("Common.Back", "Back"), back, ButtonKind.Secondary, "icon.action.back");
         _backButton.Visibility = Visibility.Collapsed;
         var actions = UI.Grid("auto", "auto,*,auto", _backButton.At(0, 0), UI.Wrap(6, _cancelButton, save).At(0, 2));
-        var footer = UI.V(8, status, actions);
+        var footer = UI.V(6, status, history, actions);
         _footer = footer;
         _inspectorFooter.Children.Add(footer);
         var body = new Grid();
@@ -85,7 +86,11 @@ internal sealed class CustomizationWorkspaceView
             modalScroll.MaxHeight = Math.Max(0, _panel.MaxHeight - modalHeader.ActualHeight
                 - modalFooter.ActualHeight - fixedHeight - 58);
         }
-        View.SizeChanged += (_, _) => UpdateModalEnvelope();
+        View.SizeChanged += (_, _) =>
+        {
+            UpdatePreviewPlacement();
+            UpdateModalEnvelope();
+        };
         modalHeader.SizeChanged += (_, _) => UpdateModalEnvelope();
         modalFooter.SizeChanged += (_, _) => UpdateModalEnvelope();
         _fixedPreviewContent.SizeChanged += (_, _) => UpdateModalEnvelope();
@@ -100,8 +105,9 @@ internal sealed class CustomizationWorkspaceView
         return local.X >= 0 && local.Y >= 0 && local.X <= shell.ActualWidth && local.Y <= shell.ActualHeight;
     }
     public void SetInspectorWidth(double width) => InspectorShell.Width = width;
-    public void SetEditor(bool editor, bool pinPreview = false)
+    private void UpdatePreviewPlacement()
     {
+        var pinPreview = _pinPreviewRequested && View.ActualHeight >= 620;
         if (pinPreview != (_fixedPreviewContent.Visibility == Visibility.Visible))
         {
             SurfaceComposer.Detach(_tabs);
@@ -118,6 +124,12 @@ internal sealed class CustomizationWorkspaceView
             }
             _fixedPreviewContent.Visibility = pinPreview ? Visibility.Visible : Visibility.Collapsed;
         }
+    }
+
+    public void SetEditor(bool editor, bool pinPreview = false)
+    {
+        _pinPreviewRequested = editor && pinPreview;
+        UpdatePreviewPlacement();
         // One action bar follows the active form without creating a second transaction owner.
         SurfaceComposer.Detach(_footer);
         (editor ? _modalFooter : _inspectorFooter).Children.Add(_footer);

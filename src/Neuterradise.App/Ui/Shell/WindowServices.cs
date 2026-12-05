@@ -32,6 +32,24 @@ public static class WindowChrome
     public static bool IsMaximized(Window window) =>
         window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Maximized };
 
+    internal static Action EnterFullscreen(Window window)
+    {
+        var app = window.AppWindow;
+        var prior = app.Presenter;
+        if (prior.Kind == AppWindowPresenterKind.FullScreen) return () => { };
+        var maximized = IsMaximized(window);
+        var position = app.Position;
+        var size = app.Size;
+        try { app.SetPresenter(AppWindowPresenterKind.FullScreen); }
+        catch (Exception ex) when (ex is NotSupportedException or NotImplementedException) { return () => { }; }
+        return () =>
+        {
+            app.SetPresenter(prior);
+            if (maximized && app.Presenter is OverlappedPresenter restored) restored.Maximize();
+            else app.MoveAndResize(new RectInt32 { X = position.X, Y = position.Y, Width = size.Width, Height = size.Height });
+        };
+    }
+
     /// <summary>Compact, monitor-aware welcome window. Normal saved placement is restored when the shell opens.</summary>
     public static void SizeFirstRun(Window window)
     {
@@ -230,7 +248,7 @@ public sealed class UnoWindowPlacement : IDisposable
     private IntPtr OnNativeMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, nuint id, nuint data)
     {
         if (HandleShellKeyboardMessage(message, wParam, lParam)) return IntPtr.Zero;
-        if (message == 0x02E0 && lParam != IntPtr.Zero) // WM_DPICHANGED supplies an outer rectangle in the new DPI.
+        if (message == 0x02E0 && lParam != IntPtr.Zero && _window?.AppWindow.Presenter is OverlappedPresenter) // WM_DPICHANGED supplies an outer rectangle in the new DPI.
         {
             var suggested = Marshal.PtrToStructure<NativeRect>(lParam);
             var scale = ((long)wParam & 0xffff) / 96.0;
@@ -249,7 +267,7 @@ public sealed class UnoWindowPlacement : IDisposable
             }
         }
         var result = DefSubclassProc(hwnd, message, wParam, lParam);
-        if (message == 0x0024 && lParam != IntPtr.Zero) // WM_GETMINMAXINFO constrains all native resize edges.
+        if (message == 0x0024 && lParam != IntPtr.Zero && _window?.AppWindow.Presenter is OverlappedPresenter) // WM_GETMINMAXINFO constrains all native resize edges.
         {
             var limits = Marshal.PtrToStructure<MinMaxInfo>(lParam);
             var monitor = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
@@ -281,12 +299,15 @@ public sealed class UnoWindowPlacement : IDisposable
         var alt = GetKeyState(0x12) < 0;
         var shift = GetKeyState(0x10) < 0;
         var settingsShortcut = key == 0xBC && control && !alt && !shift; // VK_OEM_COMMA
-        if (!settingsShortcut && (control || alt || shift || key is not (0x79 or 0x1B))) return false;
+        var searchShortcut = key == 0x46 && control && !alt && !shift;
+        var contextShortcut = !control && !alt && (key == 0x5D || key == 0x79 && shift);
+        var interactionShortcut = control && !alt && !shift && root.IsInteractionShortcut(key);
+        if (!interactionShortcut && !contextShortcut && !settingsShortcut && !searchShortcut && (control || alt || shift || key is not (0x79 or 0x1B))) return false;
         if ((lParam.ToInt64() & (1L << 30)) != 0) return false;
 
         try
         {
-            if (!root.TryHandleShellShortcut((VirtualKey)key, settingsShortcut)) return false;
+            if (!(interactionShortcut ? root.TryHandleInteractionShortcut(key) : contextShortcut ? root.TryShowContextMenu() : root.TryHandleShellShortcut((VirtualKey)key, settingsShortcut, searchShortcut))) return false;
             _handledShortcutKeys.Add(key);
             ResourceGovernor.Shared.NotifyInteraction(InteractionSignal.Keyboard);
             return true;
@@ -300,7 +321,7 @@ public sealed class UnoWindowPlacement : IDisposable
 
     private void ReconcileBounds(AppWindow sender)
     {
-        if (_adjusting || sender.Presenter is OverlappedPresenter { State: not OverlappedPresenterState.Restored })
+        if (_adjusting || sender.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Restored })
         {
             return;
         }

@@ -763,7 +763,17 @@ public sealed class PreviewSession
         Working = committed;
         OriginalProfile = context.Profile;
         ProfileWorking = context.Profile;
+        _currentDraft = CaptureDraft();
     }
+
+    private sealed record Draft(BindingSet Bindings, ProfilePresentationState? Profile);
+    private readonly List<Draft> _undo = [];
+    private readonly List<Draft> _redo = [];
+    private Draft _currentDraft;
+    private bool _groupActive;
+    private bool _groupRecorded;
+    private BindingSet _working = BindingSet.Empty;
+    private ProfilePresentationState? _profileWorking;
 
     public event EventHandler<string?>? Changed;
 
@@ -771,20 +781,77 @@ public sealed class PreviewSession
 
     public BindingSet Baseline { get; }
 
-    public BindingSet Working { get; private set; }
+    public BindingSet Working { get => IsShowingBaseline ? Baseline : _working; private set => _working = value; }
 
     public ProfilePresentationState? OriginalProfile { get; private set; }
 
-    public ProfilePresentationState? ProfileWorking { get; private set; }
+    public ProfilePresentationState? ProfileWorking { get => IsShowingBaseline ? OriginalProfile : _profileWorking; private set => _profileWorking = value; }
 
-    public bool ProfileChanged => ProfileWorking is not null && OriginalProfile is not null
-        && (ProfileWorking.LayoutPresetId != OriginalProfile.LayoutPresetId
-            || ProfileWorking.Overrides != OriginalProfile.Overrides
-            || ProfileWorking.Sources != OriginalProfile.Sources);
+    public bool ProfileChanged => _profileWorking is not null && OriginalProfile is not null
+        && (_profileWorking.LayoutPresetId != OriginalProfile.LayoutPresetId
+            || _profileWorking.Overrides != OriginalProfile.Overrides
+            || _profileWorking.Sources != OriginalProfile.Sources);
 
-    public bool HasChanges => ProfileChanged || Working.DiffFrom(Baseline).Count > 0;
-
+    public bool HasChanges => ProfileChanged || _working.DiffFrom(Baseline).Count > 0;
     public bool IsClosed { get; private set; }
+    public bool IsShowingBaseline { get; private set; }
+    public bool CanUndo => !IsClosed && !IsShowingBaseline && _undo.Count > 0;
+    public bool CanRedo => !IsClosed && !IsShowingBaseline && _redo.Count > 0;
+
+    private Draft CaptureDraft() => new(_working, _profileWorking);
+
+    private static void Push(List<Draft> history, Draft draft)
+    {
+        history.Add(draft);
+        if (history.Count > 64) history.RemoveAt(0);
+    }
+
+    private void NotifyChanged(string? slot)
+    {
+        var next = CaptureDraft();
+        if (next.Profile != _currentDraft.Profile || !ReferenceEquals(next.Bindings, _currentDraft.Bindings)
+            && next.Bindings.DiffFrom(_currentDraft.Bindings).Count != 0)
+        {
+            if (!_groupActive || !_groupRecorded) Push(_undo, _currentDraft);
+            _groupRecorded = _groupActive;
+            _redo.Clear();
+            _currentDraft = next;
+        }
+        Changed?.Invoke(this, slot);
+    }
+
+    public void BeginEditGroup()
+    {
+        EnsureOpen();
+        _groupActive = true;
+        _groupRecorded = false;
+    }
+
+    public void EndEditGroup() => _groupActive = _groupRecorded = false;
+
+    private void RestoreDraft(List<Draft> source, List<Draft> destination)
+    {
+        EnsureOpen();
+        if (source.Count == 0) return;
+        EndEditGroup();
+        Push(destination, CaptureDraft());
+        _currentDraft = source[^1];
+        source.RemoveAt(source.Count - 1);
+        Working = _currentDraft.Bindings;
+        ProfileWorking = _currentDraft.Profile;
+        Changed?.Invoke(this, null);
+    }
+
+    public void Undo() { if (CanUndo) RestoreDraft(_undo, _redo); }
+    public void Redo() { if (CanRedo) RestoreDraft(_redo, _undo); }
+
+    public void ShowBaseline(bool value)
+    {
+        if (IsClosed || IsShowingBaseline == value) return;
+        EndEditGroup();
+        IsShowingBaseline = value;
+        Changed?.Invoke(this, null);
+    }
 
     /// <summary>The context with the in-preview Profile state, for live rendering.</summary>
     public PresentationContext LiveContext => Context with { Profile = ProfileWorking };
@@ -859,7 +926,7 @@ public sealed class PreviewSession
                     : new BindingChange(scope.Value, scopeId, descriptor.Id, null, state));
             else SelectCore(descriptor.Id, scope.Value, definition.Ref, state, definition);
         }
-        Changed?.Invoke(this, null);
+        NotifyChanged(null);
         return true;
     }
 
@@ -888,7 +955,7 @@ public sealed class PreviewSession
             found = true;
         }
 
-        if (found) Changed?.Invoke(this, null);
+        if (found) NotifyChanged(null);
         return found;
     }
 
@@ -921,7 +988,7 @@ public sealed class PreviewSession
             || !PresentationRuntime.SupportsSlot(compiled, slot)))
             throw new ArgumentException("The definition does not support this presentation slot.");
         SelectCore(slot, scope, definition, stateJson, compiled);
-        Changed?.Invoke(this, slot);
+        NotifyChanged(slot);
     }
 
     private void SelectCore(string slot, ScopeKind scope, DefinitionRef? definition, string? stateJson, CompiledDefinition? compiled)
@@ -986,7 +1053,7 @@ public sealed class PreviewSession
         var state = existing?.StateJson is { } json ? JsonNode.Parse(json)!.AsObject() : new JsonObject();
         state["showRecently"] = show;
         Working = Working.Apply(new BindingChange(ScopeKind.Surface, "home", slot, existing?.Definition, state.ToJsonString()));
-        Changed?.Invoke(this, slot);
+        NotifyChanged(slot);
     }
 
     /// <summary>Stores a state-only value such as Gallery density.</summary>
@@ -996,7 +1063,7 @@ public sealed class PreviewSession
         Working = stateJson is null
             ? Working.Apply(BindingChange.Reset(scope, ScopeIdFor(scope, slot), slot))
             : Working.Apply(new BindingChange(scope, ScopeIdFor(scope, slot), slot, null, stateJson));
-        Changed?.Invoke(this, slot);
+        NotifyChanged(slot);
     }
 
     /// <summary>Restores this slot to its built-in value or its committed Profile media state.</summary>
@@ -1032,7 +1099,7 @@ public sealed class PreviewSession
             };
         }
 
-        Changed?.Invoke(this, slot);
+        NotifyChanged(slot);
     }
 
     /// <summary>
@@ -1055,7 +1122,7 @@ public sealed class PreviewSession
                 CropY = cropY ?? profile.Overrides.CropY,
             },
         };
-        Changed?.Invoke(this, PresentationSlots.ProfileCover);
+        NotifyChanged(PresentationSlots.ProfileCover);
     }
 
     /// <summary>
@@ -1076,7 +1143,7 @@ public sealed class PreviewSession
                 BannerFocusY = focusY ?? profile.Overrides.BannerFocusY,
             },
         };
-        Changed?.Invoke(this, PresentationSlots.ProfileBanner);
+        NotifyChanged(PresentationSlots.ProfileBanner);
     }
 
     public void SelectFigureSource(Guid? mediaId)
@@ -1085,7 +1152,7 @@ public sealed class PreviewSession
         if (mediaId == Guid.Empty) throw new ArgumentException("Figure media identifier cannot be empty.",nameof(mediaId));
         var profile = ProfileWorking ?? throw new InvalidOperationException("This preview is not bound to a Profile.");
         ProfileWorking = profile with {Sources = (profile.Sources ?? new ProfileMediaSources(null,null)) with {FigureMediaId = mediaId}};
-        Changed?.Invoke(this,nameof(ProfileMediaSources.FigureMediaId));
+        NotifyChanged(nameof(ProfileMediaSources.FigureMediaId));
     }
 
     public void ResetFigureSource() => SelectFigureSource(OriginalProfile?.Sources?.FigureMediaId);
@@ -1151,7 +1218,7 @@ public sealed class PreviewSession
         }
 
         ProfileWorking = ProfileWorking with { Overrides = edit(ProfileWorking.Overrides) };
-        Changed?.Invoke(this, changedSlot);
+        NotifyChanged(changedSlot);
     }
 
     /// <summary>Re-targets an open preview after the Profile's durable row changed underneath it.</summary>
@@ -1163,15 +1230,20 @@ public sealed class PreviewSession
         {
             ProfileWorking = committed;
         }
-        else if (ProfileWorking is not null)
+        else if (_profileWorking is not null)
         {
-            ProfileWorking = ProfileWorking with { RowVersion = committed.RowVersion };
+            ProfileWorking = _profileWorking with { RowVersion = committed.RowVersion };
         }
 
         Context = Context with { Profile = committed };
+        _undo.Clear();
+        _redo.Clear();
+        EndEditGroup();
+        _currentDraft = CaptureDraft();
     }
     public async Task<PresentationApplyResult> ApplyAsync(CancellationToken cancellationToken = default)
     {
+        if (IsShowingBaseline) ShowBaseline(false);
         EnsureOpen();
         var result = await _runtime.CommitAsync(this, cancellationToken).ConfigureAwait(false);
         if (result.Succeeded)
@@ -1187,8 +1259,8 @@ public sealed class PreviewSession
     private void EnsureOpen()
     {
         if (IsClosed)
-        {
             throw new InvalidOperationException("This preview has already been applied or cancelled.");
-        }
+        if (IsShowingBaseline)
+            throw new InvalidOperationException("The committed preview is read-only.");
     }
 }

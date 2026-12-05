@@ -56,6 +56,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
     }
     private readonly BackdropView _backdrop = new() { ReadabilityGuard = true };
     private Disposables _inspectorBag = new();
+    private bool _editOnReady;
     private bool _modulesRefreshQueued;
     private bool _modulesRefreshForce;
     private double _lastModulesLayoutWidth = -1;
@@ -171,6 +172,57 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
 
     public void OpenTopBarCustomization() => _vm.OpenCustomizeOverlay();
 
+    internal void AddContextActions(MenuFlyout menu)
+    {
+        var edit = new MenuFlyoutItem { Text = UI.T("Profile.Edit", "Edit details") };
+        edit.Click += (_, _) => Services.RunUserAction(EditDetailsAsync(), "ProfileSurface.EditDetailsAsync",
+            UI.T("Profile.EditFailed", "Profile details could not be saved."));
+        var media = new MenuFlyoutItem { Text = UI.T("Profile.JumpToMedia", "Go to Media") };
+        media.Click += (_, _) => BringMediaIntoView();
+        menu.Items.Add(edit);
+        menu.Items.Add(media);
+        var read = new MenuFlyoutItem { Text = UI.T("Interaction.Reading", "Reading mode") };
+        read.Click += (_, _) => ShowReadingMode();
+        menu.Items.Add(read);
+        var compare = new MenuFlyoutItem { Text = UI.T("Interaction.Compare", "Compare") };
+        compare.Click += (_, _) => Services.Root?.CompareProfile(_vm.ProfileId);
+        menu.Items.Add(compare);
+        var slideshow = new MenuFlyoutItem { Text = UI.T("Interaction.Slideshow", "Slideshow") };
+        slideshow.Click += (_, _) => Services.Root?.OpenSlideshow(_vm.ProfileId, _vm.MediaGrid);
+        menu.Items.Add(slideshow);
+        menu.Opening += (_, _) => compare.IsEnabled = slideshow.IsEnabled = CanTopBarCustomize;
+        menu.Opening += (_, _) => read.IsEnabled = CanTopBarCustomize;
+        menu.Opening += (_, _) => { edit.IsEnabled = CanTopBarCustomize && !_vm.IsUnknownProfile; media.IsEnabled = _media.View.IsLoaded && _media.View.ActualHeight > 0; };
+    }
+
+    internal Action CaptureMediaViewport()
+    {
+        var vertical = _pageScroll.VerticalOffset;
+        var horizontal = _pageScroll.HorizontalOffset;
+        return () => _pageScroll.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (IsActive) _pageScroll.ChangeView(horizontal, vertical, null, disableAnimation: true);
+        });
+    }
+
+    private void ShowReadingMode()
+    {
+        if (_vm.Profile is null || Services.Root is not { } root) return;
+        var body = UI.V(12, UI.WrappedText(_vm.DisplayName, "section-title"),
+            UI.Text(UI.T("Profile.Overview", "Overview"), "control"),
+            UI.WrappedText(_vm.Overview ?? string.Empty, "body"));
+        FrameworkElement? dialog = null;
+        var notes = UI.V(8);
+        body.Children.Add(UI.Button(UI.T("Profile.PrivateNote", "Private note"), () =>
+        {
+            notes.Children.Clear();
+            notes.Children.Add(UI.WrappedText(_vm.Notes ?? string.Empty, "body"));
+        }, ButtonKind.Ghost));
+        body.Children.Add(notes);
+        body.Children.Add(UI.Button(UI.T("Common.Close", "Close"), () => { if (dialog is not null) root.Dialogs.Close(dialog); }));
+        dialog = root.Dialogs.Show(body, 760, () => { }, dismissOnScrim: true);
+    }
+
     private ProfilePresentationState State => new(
         _vm.ProfileId,
         _vm.RowVersion,
@@ -178,6 +230,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
         _vm.AppearanceOverrides ?? ProfileAppearanceOverrides.Default);
 
     private PresentationContext Context => PreviewContext(PresentationContext.ForProfile(State));
+    internal string CustomizePackId => ResolvePresentation(PresentationSlots.ProfileLayout, Context).Ref.PackId;
 
     private ImageRef? _previewCover;
     private ImageRef? _previewBannerImage;
@@ -262,6 +315,8 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
     {
         if (route is ProfileRoute profileRoute && profileRoute.ProfileId == _vm.ProfileId)
         {
+            _editOnReady = profileRoute.EditOnOpen;
+            if (_editOnReady) Services.Navigation.UpdateCurrentRoute(profileRoute with { EditOnOpen = false });
             if (profileRoute.Origin is not null)
             {
                 _vm.MediaGrid.RestoreState(profileRoute.Origin);
@@ -279,6 +334,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
 
         SetHeaderActive(true);
         _backdrop.IsSurfaceActive = _paper is null || _paper.ShowBackdrop;
+        TryOpenRequestedEdit();
     }
 
     public void SetFigureOccluded(bool occluded) => _figureView.SetOccluded(occluded);
@@ -292,6 +348,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
 
     protected override void OnSuspended()
     {
+        _editOnReady = false;
         _vm.ClearFolderStatus();
         _vm.CloseInspector();
         SetHeaderActive(false);
@@ -344,6 +401,20 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
         UpdateProfileHeader();
         RefreshModules();
         Services.Root?.RefreshContextualActions();
+        TryOpenRequestedEdit();
+    }
+
+    private void TryOpenRequestedEdit()
+    {
+        if (!_editOnReady || !IsActive || _vm.Profile is null) return;
+        _editOnReady = false;
+        if (_vm.IsUnknownProfile) return;
+        _root.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsActive) return;
+            Services.RunUserAction(EditDetailsAsync(), "ProfileSurface.EditDetailsAsync",
+                UI.T("Profile.EditFailed", "Profile details could not be saved."));
+        });
     }
 
     private void UpdateProfileHeader() => UpdateProfileHeader(forceIdentity: true);
@@ -442,6 +513,9 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
             UI.Button(UI.T("Profile.PrivateNote", "Private note"), () => Services.RunUserAction(EditPrivateNoteAsync(), "ProfileSurface.EditPrivateNoteAsync", "Private note could not be saved."), ButtonKind.Secondary, "icon.action.note"),
             UI.Button(UI.T("Profile.AddMedia", "Add media"), () => Services.RunUserAction(AddMediaAsync(), "ProfileSurface.AddMediaAsync", UI.T("Profile.AddMediaFailed", "Media could not be added.")), ButtonKind.Primary, "icon.media.add"),
             UI.Button(UI.T("Profile.OpenFolder", "Open folder"), null, ButtonKind.Ghost, "icon.action.open-folder", _vm.OpenProfileFolderCommand));
+        if (_layout.Modules.Any(module => module.Id == ProfileLayoutModuleId.Media && module.Visible)
+            && (_surface is null || _surface.HasRegion("media") || _surface.Narrow?.HasRegion("media") == true))
+            actions.Children.Add(UI.Button(UI.T("Profile.JumpToMedia", "Go to Media"), BringMediaIntoView, ButtonKind.Ghost, "icon.navigation.gallery"));
         var statusText = _vm.HasError
             ? _vm.ErrorMessage
             : _vm.FolderStatusMessage ?? _vm.RenameStatusMessage;
@@ -606,7 +680,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
                 DetailLayout.Heading(UI.T("Profile.Overview", "Overview"), null, "icon.status.info", _componentVisuals?.GetValueOrDefault("overview")),
                 string.IsNullOrWhiteSpace(_vm.Overview)
                     ? UI.Text(UI.T("Profile.Overview.EmptyDetail", "Use Edit details to add a short description for this Profile."), "caption", "textMuted", 3)
-                    : UI.Text(_vm.Overview, "body", maxLines: 6));
+                    : UI.Text(_vm.Overview, "body", maxLines: 6).Tip(_vm.Overview));
             columns.Children.Add(UI.Surface(overview, Material.Raised, 12, 10)
                 .At(horizontal ? 0 : index, horizontal ? index : 0));
             index++;
@@ -669,7 +743,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
                         DetailLayout.Heading(UI.T("Profile.Overview", "Overview"), null, "icon.status.info", _componentVisuals?.GetValueOrDefault("overview")),
                         string.IsNullOrWhiteSpace(_vm.Overview)
                             ? UI.Text(UI.T("Profile.Overview.EmptyDetail", "Use Edit details to add a short description for this Profile."), "caption", "textMuted", 3)
-                            : UI.Text(_vm.Overview, "body", maxLines: 8)),
+                            : UI.Text(_vm.Overview, "body", maxLines: 8).Tip(_vm.Overview)),
                     ProfileLayoutModuleId.Related => Related(),
                     ProfileLayoutModuleId.Faces => _vm.HasFaces ? Faces() : null,
                     ProfileLayoutModuleId.RecentMedia => _vm.RecentMedia.Count > 0 ? RecentMedia() : null,
@@ -1089,6 +1163,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
     private async Task EditDetailsAsync()
     {
         await _vm.EnsureMetadataVocabularyLoadedAsync().ConfigureAwait(true);
+        if (!IsActive || _vm.Profile is null || _vm.IsEditingMetadata) return;
         _vm.BeginEditMetadata();
 
         var name = new TextBox

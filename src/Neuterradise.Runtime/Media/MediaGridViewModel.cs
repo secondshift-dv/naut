@@ -170,6 +170,8 @@ public sealed class MediaGridViewModel : INotifyPropertyChanged, IDisposable
     public Action<string>? ReportRecoverableErrorAction { get; set; }
 
     private readonly HashSet<Guid> _favoriteWritesInFlight = [];
+    private bool _bulkFavoriteBusy;
+    public bool IsBulkFavoriteBusy => _bulkFavoriteBusy;
 
     /// <summary>
     /// Flips the fire mark optimistically, then reconciles with the stored value. If the write fails
@@ -177,10 +179,14 @@ public sealed class MediaGridViewModel : INotifyPropertyChanged, IDisposable
     /// could not be saved is a recoverable problem, not a reason to shut the application down.
     /// Returns true when the catalog accepted the requested value.
     /// </summary>
-    public async Task<bool> ToggleFavoriteAsync(MediaGridCardViewModel card)
+    public Task<bool> ToggleFavoriteAsync(MediaGridCardViewModel card)
     {
         ArgumentNullException.ThrowIfNull(card);
+        return _bulkFavoriteBusy ? Task.FromResult(false) : SetFavoriteAsync(card, !card.IsFavorite);
+    }
 
+    private async Task<bool> SetFavoriteAsync(MediaGridCardViewModel card, bool desired)
+    {
         if (_isDisposed || PersistFavoriteAction is null)
         {
             return false;
@@ -193,7 +199,6 @@ public sealed class MediaGridViewModel : INotifyPropertyChanged, IDisposable
         }
 
         var previous = card.IsFavorite;
-        var desired = !previous;
         card.SetFavorite(desired);
 
         try
@@ -524,6 +529,32 @@ public sealed class MediaGridViewModel : INotifyPropertyChanged, IDisposable
 
     public void HandleCardClick(MediaGridCardViewModel card) => HandleCardPointerDown(card);
 
+    public void SelectCard(MediaGridCardViewModel card, bool range)
+    {
+        if (_isDisposed || !Cards.Contains(card)) return;
+        if (range) Selection.SelectRange(card.MediaId, Cards.Select(item => item.MediaId).ToArray());
+        else Selection.Toggle(card.MediaId);
+    }
+
+    public async Task SetSelectedFavoritesAsync(bool value)
+    {
+        if (_isDisposed || _bulkFavoriteBusy || _favoriteWritesInFlight.Count != 0) return;
+        var selected = Cards.Where(card => Selection.IsSelected(card.MediaId)).ToArray();
+        SetField(ref _bulkFavoriteBusy, true, nameof(IsBulkFavoriteBusy));
+        try
+        {
+            foreach (var card in selected)
+            {
+                if (_isDisposed) break;
+                if (card.IsFavorite != value) await SetFavoriteAsync(card, value).ConfigureAwait(true);
+            }
+        }
+        finally
+        {
+            SetField(ref _bulkFavoriteBusy, false, nameof(IsBulkFavoriteBusy));
+        }
+    }
+
     public void HandleInspect(MediaGridCardViewModel card)
     {
         ArgumentNullException.ThrowIfNull(card);
@@ -543,8 +574,7 @@ public sealed class MediaGridViewModel : INotifyPropertyChanged, IDisposable
             return;
         }
 
-        // Escape is the only gallery-level keyboard state action. Enter belongs to focused
-        // forms/dialogs and modifier shortcuts do not create hidden media-selection modes.
+        // Escape clears the page-local selection; Enter remains owned by focused controls.
         if (key == Key.Escape)
         {
             Selection.Clear();

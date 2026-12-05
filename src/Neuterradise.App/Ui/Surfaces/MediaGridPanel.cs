@@ -19,6 +19,15 @@ public sealed class MediaGridPanel : IDisposable
     private readonly PooledElementFactory _factory;
     private readonly TextBlock _state = UI.WrappedText(string.Empty, "body-muted");
     private readonly Border _stateHost = new();
+    private readonly IconView _stateIcon = new("icon.media.image", 28, "textMuted")
+    {
+        HorizontalAlignment = HorizontalAlignment.Center,
+    };
+    private readonly ProgressRing _loading = new()
+    {
+        Width = 24, Height = 24, IsHitTestVisible = false, Visibility = Visibility.Collapsed,
+        HorizontalAlignment = HorizontalAlignment.Center,
+    };
     private readonly Disposables _bag = new();
     private readonly HashSet<MediaCardView> _views = [];
     private MediaLayoutDefinition _layout;
@@ -37,10 +46,10 @@ public sealed class MediaGridPanel : IDisposable
         _factory = new PooledElementFactory(KindOf, Create, Bind, Recycle, Discard);
         _repeater = new ItemsRepeater { Name = "ProfileMedia", ItemTemplate = _factory };
         ApplyBrowse();
-        var stage = new Grid();
+        var stage = new Grid { MinHeight = 96 };
         stage.Children.Add(_repeater);
         _stateHost.Child = UI.V(8,
-            new IconView("icon.media.image", 28, "textMuted").Align(HorizontalAlignment.Center),
+            _loading, _stateIcon,
             _state.Align(HorizontalAlignment.Center));
         _stateHost.Padding = new Thickness(16);
         _stateHost.CornerRadius = new CornerRadius(10);
@@ -51,6 +60,14 @@ public sealed class MediaGridPanel : IDisposable
         _stateHost.IsHitTestVisible = false;
         stage.Children.Add(_stateHost);
         _root.Children.Add(Toolbar().At(0));
+        _root.KeyDown += (_, args) =>
+        {
+            if (args.Key == Windows.System.VirtualKey.Escape && _vm.Selection.Count > 0)
+            {
+                _vm.Selection.Clear();
+                args.Handled = true;
+            }
+        };
         _root.Children.Add(stage.At(1));
 
         var pager = new PaginationBar(
@@ -241,12 +258,33 @@ public sealed class MediaGridPanel : IDisposable
         ThemeRuntime.Current.TrackControlFamily(sort, "input", contrastComboBox: true);
         relation.Tip(UI.T("Inspector.Associations", "Associations"));
         sort.Tip(UI.T("Gallery.Sort", "Sort"));
-        var filters = UI.Wrap(6, relation, sort, favorites);
-        return UI.Wrap(8, types, filters).Margin(0, 0, 0, 10);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(relation, UI.T("Inspector.Associations", "Associations"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sort, UI.T("Gallery.Sort", "Sort"));
+        var filters = UI.Wrap(6, relation, sort, favorites, UI.Button(UI.T("Interaction.Slideshow", "Slideshow"), () => _services.Root?.OpenSlideshow(_context().ProfileId, _vm), ButtonKind.Ghost));
+        var count = UI.Text(string.Empty, "caption");
+        var add = UI.Button(UI.T("Media.Selection.Favorite", "Favorite selected"), () => _services.RunUserAction(
+            _vm.SetSelectedFavoritesAsync(true), "MediaGridPanel.FavoriteSelected", UI.T("Profile.FavoriteFailed", "The favorite state could not be saved.")));
+        var remove = UI.Button(UI.T("Media.Selection.Unfavorite", "Unfavorite selected"), () => _services.RunUserAction(
+            _vm.SetSelectedFavoritesAsync(false), "MediaGridPanel.UnfavoriteSelected", UI.T("Profile.FavoriteFailed", "The favorite state could not be saved.")));
+        var selection = UI.Wrap(6, count, add, remove, UI.Button(UI.T("Common.Clear", "Clear"), _vm.Selection.Clear, ButtonKind.Ghost));
+        void UpdateSelection(object? sender, EventArgs args)
+        {
+            count.Text = UI.F("Media.Selection.Count", "{0} selected", _vm.Selection.Count);
+            selection.Visibility = _vm.Selection.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            add.IsEnabled = remove.IsEnabled = !_vm.IsBulkFavoriteBusy;
+        }
+        _bag.Add(Observe.Props(_vm, () => UpdateSelection(null, EventArgs.Empty), nameof(MediaGridViewModel.IsBulkFavoriteBusy)));
+        _vm.Selection.Changed += UpdateSelection;
+        _bag.Add(() => _vm.Selection.Changed -= UpdateSelection);
+        UpdateSelection(null, EventArgs.Empty);
+        return UI.V(6, UI.Wrap(8, types, filters), selection).Margin(0, 0, 0, 10);
     }
 
     private void UpdateState()
     {
+        _loading.IsActive = _vm.State == MediaGridState.Loading;
+        _loading.Visibility = _loading.IsActive ? Visibility.Visible : Visibility.Collapsed;
+        _stateIcon.Visibility = _loading.IsActive ? Visibility.Collapsed : Visibility.Visible;
         _state.Text = _vm.State == MediaGridState.Ready
             ? string.Empty
             : MediaSurfaceText.State(_vm.State);
@@ -269,7 +307,33 @@ public sealed class MediaGridPanel : IDisposable
                 "ProfileSurface.ToggleFavoriteAsync",
                 UI.T("Profile.FavoriteFailed", "The favorite state could not be saved.")),
             card => _vm.HandleCardPointerDown(card),
-            card => _vm.HandleInspect(card));
+            card => _vm.HandleInspect(card),
+            (card, range) => _vm.SelectCard(card, range));
+        view.IsTabStop = true;
+        var menu = new MenuFlyout();
+        void Add(string label, Action<MediaGridCardViewModel> action)
+        {
+            var item = new MenuFlyoutItem { Text = label };
+            item.Click += (_, _) => { if (view.DataContext is MediaGridCardViewModel card) action(card); };
+            menu.Items.Add(item);
+        }
+        Add(UI.T("Inspector.Open", "Open with default app"), _vm.HandleCardClick);
+        Add(UI.T("Inspector.Title", "Media info"), _vm.HandleInspect);
+        Add(UI.T("Interaction.Preview", "Quick preview"), card => _services.Root?.OpenMediaPreview(_context().ProfileId, _vm, card.MediaId));
+        Add(UI.T("Interaction.Compare", "Compare"), card => _services.Root?.CompareMedia(card.MediaId));
+        view.KeyDown += (_, args) =>
+        {
+            if (args.Handled || args.Key != Windows.System.VirtualKey.Space || view.DataContext is not MediaGridCardViewModel card || !ReferenceEquals(args.OriginalSource, view)) return;
+            _services.Root?.OpenMediaPreview(_context().ProfileId, _vm, card.MediaId);
+            args.Handled = true;
+        };
+        Add(UI.T("Card.Favorite", "Favorite"), card => _services.RunUserAction(
+            _vm.ToggleFavoriteAsync(card), "MediaGridPanel.Favorite", UI.T("Profile.FavoriteFailed", "The favorite state could not be saved.")));
+        var favorite = (MenuFlyoutItem)menu.Items[^1];
+        menu.Opening += (_, _) => favorite.Text = view.DataContext is MediaGridCardViewModel { IsFavorite: true }
+            ? UI.T("Media.Favorite.Remove", "Remove from favorites") : UI.T("Media.Favorite.Add", "Mark as favorite");
+        Add(UI.T("Media.Selection.Toggle", "Select / deselect"), card => _vm.SelectCard(card, false));
+        view.ContextFlyout = menu;
         _views.Add(view);
 
         return view;
@@ -284,6 +348,7 @@ public sealed class MediaGridPanel : IDisposable
 
         view.ApplyLayout(_layout);
         view.Bind(card);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(view, card.DisplayFileName ?? string.Empty);
     }
 
     private static void Recycle(FrameworkElement element)

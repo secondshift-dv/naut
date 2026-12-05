@@ -26,8 +26,14 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
     private readonly TextBlock _count = UI.Text(string.Empty, "metadata");
     private readonly TextBlock _notice = UI.WrappedText(string.Empty, "caption", "danger");
     private readonly Grid _empty = new() { Visibility = Visibility.Collapsed };
+    private readonly ProgressRing _loading = new()
+    {
+        Width = 28, Height = 28, Margin = new Thickness(12), IsHitTestVisible = false,
+        HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed,
+    };
     private readonly FrameworkElement _paginationHost;
     private PaginationBar? _pager;
+    private AutoSuggestBox? _search;
     private readonly ContentControl _header = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private Disposables _headerBag = new();
     private readonly Dictionary<Guid, CompiledDefinition> _cardByProfile = [];
@@ -40,10 +46,12 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
     private int _presentationGeneration;
     private CompiledDefinition _defaultCard = null!;
     private bool _initialized;
+    private int _activationGeneration;
 
     public GallerySurface(AppServices services, GalleryViewModel vm) : base(services)
     {
         _vm = vm;
+        if (services.Root is { } root) _vm.RestoreOrigin(_vm.BuildOrigin() with { PageSize = root.ShellNavigation.WorkspaceGalleryPageSize });
         _root.Background = ThemeRuntime.Current.Brush("canvas");
         _factory = new PooledElementFactory(KindOf, Create, Bind, Recycle);
         (_scroll, _repeater) = Repeaters.Virtualized(_factory, Repeaters.Grid(240, 135, 16));
@@ -51,6 +59,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         _scroll.ViewChanged += (_, _) => HoverVideoCoordinator.Shared.NotifyScroll();
         _field.Children.Add(_scroll);
         _field.Children.Add(_empty);
+        _field.Children.Add(_loading);
         _field.SizeChanged += (_, _) => { if (_layout is not null) ApplyLayout(refreshItems: false); };
 
         _root.Children.Add(_header.At(0));
@@ -67,7 +76,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             ApplyPadding();
             if (_layout?.Primitive is CollectionPrimitives.Carousel or CollectionPrimitives.SingleColumn)
             {
-                ApplyLayout();
+                ApplyLayout(refreshItems: false);
             }
         };
 
@@ -95,13 +104,33 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
     public void OpenTopBarCustomization() =>
         Services.OpenCustomization(CustomizationCategories.Gallery, Context);
 
-    public GalleryOriginState CaptureOrigin() => _vm.BuildOrigin(_vm.SelectedProfileId, _scroll.VerticalOffset);
+    internal bool TryFocusSearch()
+    {
+        if (!IsActive || _search is not { IsLoaded: true } search) return false;
+        static TextBox? FindInput(DependencyObject element)
+        {
+            if (element is TextBox input) return input;
+            for (var index = 0; index < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(element); index++)
+            {
+                var found = FindInput(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(element, index));
+                if (found is not null) return found;
+            }
+            return null;
+        }
+        return (FindInput(search) as Control ?? search).Focus(FocusState.Programmatic);
+    }
+
+    internal void SetWorkspacePageSize(int size) => _vm.SetPageSize(size);
+
+    public GalleryOriginState CaptureOrigin() => _vm.BuildOrigin(_vm.SelectedProfileId, _scroll.VerticalOffset, _scroll.HorizontalOffset);
 
     /// <summary>A real loaded card for Customization previews: the requested Profile, else the first visible one.</summary>
     public Neuterradise.App.Gallery.GalleryCardViewModel? SampleCard(Guid? profileId) =>
         (profileId is { } id ? _vm.Cards.FirstOrDefault(c => c.ProfileId == id) : null) ?? _vm.Cards.FirstOrDefault();
 
     private PresentationContext Context => new("gallery");
+    internal string CustomizePackId => ResolvePresentation(PresentationSlots.GalleryLayout, Context).Ref.PackId;
+    private string? _layoutPackId;
 
     protected override void RefreshPreviewPresentation(string? slot = null)
     {
@@ -117,6 +146,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
     {
         var layoutDefinition = ResolvePresentation(PresentationSlots.GalleryLayout, Context);
         _layout = layoutDefinition.PlanAs<GalleryLayoutPlan>();
+        _layoutPackId = layoutDefinition.Ref.PackId;
         UpdateScene(layoutDefinition.ContentIdentity);
         _pager?.SetOverlayStyle(_layout.Scene?.ViewportArtwork is not null);
         ApplyPadding();
@@ -202,7 +232,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             ? width / Math.Max(0.3, containerAspect)
             : _layout.RowHeight;
         var rowHeight = (fixedSlot ? requestedHeight :
-            Math.Min(Math.Max(120, requestedHeight), Math.Max(160, viewportHeight * 0.52))) + CardActionHeight;
+            Math.Min(Math.Max(120, requestedHeight), Math.Max(160, viewportHeight * 0.52))) + VisibleCardActionHeight;
 
         Layout layout = fixedSlot ? Repeaters.Grid(width, rowHeight, _layout.Spacing, columns) : _layout.Primitive switch
         {
@@ -231,7 +261,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             _repeater.Layout = new MasonryLayout(_layout.ItemMinWidth, _layout.ItemMaxWidth, _layout.MaxColumns, _layout.Spacing,
                 index => (_layout.Scene?.CardSizing == "intrinsic" || _measurePinboardByCardAspect) && index < _vm.Cards.Count
                     ? CardFor(_vm.Cards[index]).PlanAs<CardPlan>().Aspect
-                    : _layout.HeightPattern is { } pattern ? pattern[index % pattern.Count] : 1, CardActionHeight);
+                    : _layout.HeightPattern is { } pattern ? pattern[index % pattern.Count] : 1, VisibleCardActionHeight);
         else if (_layout.Primitive is not (CollectionPrimitives.SingleColumn or CollectionPrimitives.List or CollectionPrimitives.Carousel))
         {
             _repeater.Width = Math.Min(availableWidth, columns * width + (columns - 1) * _layout.Spacing);
@@ -270,12 +300,12 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             _vm.RestoreOrigin(origin);
         }
 
-        var operation = ActivateAsync(origin);
+        var operation = ActivateAsync(origin, ++_activationGeneration);
         _initialized = true;
         Services.RunUserAction(operation, "GallerySurface.ActivateAsync", UI.T("Gallery.RefreshFailed", "Gallery could not be refreshed."));
     }
 
-    private async Task ActivateAsync(GalleryOriginState? origin)
+    private async Task ActivateAsync(GalleryOriginState? origin, int activationGeneration)
     {
         if (_initialized)
         {
@@ -286,9 +316,21 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             await _vm.InitializeAsync().ConfigureAwait(true);
         }
 
-        if (origin is not null && origin.AnchorOffsetDip > 0)
+        if (origin is not null && IsActive && activationGeneration == _activationGeneration)
         {
-            _scroll.ChangeView(null, origin.AnchorOffsetDip, null, disableAnimation: true);
+            _scroll.DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsActive || activationGeneration != _activationGeneration) return;
+                var horizontal = _layout.Primitive == CollectionPrimitives.Carousel;
+                _scroll.ChangeView(horizontal ? origin.AnchorHorizontalOffsetDip : null,
+                    horizontal ? null : origin.AnchorOffsetDip, null, disableAnimation: true);
+                _scroll.DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsActive || activationGeneration != _activationGeneration) return;
+                    var index = _vm.Cards.ToList().FindIndex(card => card.ProfileId == origin.AnchorProfileId);
+                    if (index >= 0 && _repeater.TryGetElement(index) is Grid host) host.Focus(FocusState.Programmatic);
+                });
+            });
         }
     }
 
@@ -341,7 +383,9 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         };
         search.MinWidth = 0;
         search.HorizontalAlignment = HorizontalAlignment.Stretch;
-        search.Tip(UI.T("Gallery.Search", "Search Profiles, categories or tags"));
+        _search = search;
+        search.Tip(UI.T("SurfaceText.Search.Profile.names.tags.and.categories.A0DAD1CE", "Search Profile names, tags, and categories (Ctrl+F)"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(search, UI.T("Gallery.Search", "Search Profiles, categories or tags"));
         search.TextChanged += (sender, args) =>
         {
             if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput)
@@ -447,6 +491,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
 
         var sort = new ComboBox { ItemsSource = _vm.SortOptions.Select(o => o.DisplayName).ToList(), Width = 148 };
         sort.Tip(UI.T("Gallery.Sort", "Sort"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sort, UI.T("Gallery.Sort", "Sort"));
         sort.SelectedIndex = Math.Max(0, _vm.SortOptions.ToList().FindIndex(o => o.Order == _vm.SortOrder));
         sort.SelectionChanged += (_, _) =>
         {
@@ -494,8 +539,11 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             return toggle;
         }
 
-        FrameworkElement Field(string label, FrameworkElement control) =>
-            UI.V(4, UI.Text(label, "micro", "textMuted"), control is Control native ? UI.DecoratedControl(native) : control);
+        FrameworkElement Field(string label, FrameworkElement control)
+        {
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, label);
+            return UI.V(4, UI.Text(label, "micro", "textMuted"), control is Control native ? UI.DecoratedControl(native) : control);
+        }
 
         var minRating = RatingFilter(() => _vm.MinRating, value => _vm.MinRating = value, nameof(GalleryViewModel.MinRating));
         var maxRating = RatingFilter(() => _vm.MaxRating, value => _vm.MaxRating = value, nameof(GalleryViewModel.MaxRating));
@@ -665,12 +713,23 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             () => _vm.TotalPages,
             GalleryViewModel.PageSizeOptions,
             () => _vm.PageSize,
-            size => _vm.SetPageSizeCommand.Execute(size),
-            page => _ = _vm.GoToPageAsync(page));
+            size =>
+            {
+                ResetBrowseOffset();
+                _vm.SetPageSizeCommand.Execute(size);
+            },
+            page =>
+            {
+                ResetBrowseOffset();
+                _ = _vm.GoToPageAsync(page);
+            });
         _pager = pager;
         Bag.Add(pager);
         return pager.View.Margin(14, 4, 14, 6);
     }
+
+    private void ResetBrowseOffset() =>
+        _scroll.ChangeView(0, 0, null, disableAnimation: true);
 
     private void UpdateState()
     {
@@ -678,11 +737,14 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         var notice = _vm.ErrorNotice ?? (_vm.HasError ? _vm.ErrorMessage : null);
         _notice.Text = notice ?? string.Empty;
         _notice.Visibility = string.IsNullOrWhiteSpace(notice) ? Visibility.Collapsed : Visibility.Visible;
-        _paginationHost.Visibility = !_vm.IsEmptyLibrary && !_vm.IsNoResults
+        var loading = _vm.IsLoading;
+        _loading.IsActive = loading;
+        _loading.Visibility = loading ? Visibility.Visible : Visibility.Collapsed;
+        _paginationHost.Visibility = loading || !_vm.IsEmptyLibrary && !_vm.IsNoResults
             ? Visibility.Visible
             : Visibility.Collapsed;
         _empty.Children.Clear();
-        if (_vm.IsEmptyLibrary || _vm.IsNoResults)
+        if (!loading && (_vm.IsEmptyLibrary || _vm.IsNoResults))
         {
             _empty.Visibility = Visibility.Visible;
             _empty.Children.Add(UI.V(12,
@@ -719,6 +781,9 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         : $"{_presentationGeneration}:empty";
 
     private const double CardActionHeight = 34;
+    private double VisibleCardActionHeight => Services.Root?.ShowsCardCustomize(_layoutPackId) == false ? 0 : CardActionHeight;
+
+    internal void RefreshCustomizeVisibility() => ApplyLayout(refreshItems: false);
 
     private bool IsCatalogue => _layout.Toolbar == "feed" && _layout.Primitive == CollectionPrimitives.AdaptiveWall;
 
@@ -782,26 +847,93 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         return button;
     }
 
+    private bool _pinBusy;
+
+    private async Task TogglePinAsync(Guid id)
+    {
+        if (_pinBusy) return;
+        _pinBusy = true;
+        try
+        {
+            var key = "gallery.pin." + id.ToString("D");
+            var pinned = await Services.Catalog.SettingsReads.GetSettingValueAsync(key) == "true";
+            await Services.Catalog.SettingsWrites.SetProfilePinnedAsync(id, !pinned);
+            if (IsActive) await _vm.RefreshAsync();
+            Services.Toast(pinned ? UI.T("Interaction.Unpinned", "Profile unpinned") : UI.T("Interaction.Pinned", "Profile pinned"));
+        }
+        finally { _pinBusy = false; }
+    }
+
     private FrameworkElement Create(string kind, object? data)
     {
         var definition = data is GalleryCardViewModel card ? CardFor(card) : _defaultCard;
         var catalogue = IsCatalogue || _layout.Primitive == CollectionPrimitives.SingleColumn;
         var host = UI.Grid("*,34", catalogue ? "auto,*" : "*");
+        host.IsTabStop = true;
+        var open = new MenuFlyoutItem { Text = UI.T("Gallery.OpenProfile", "Open Profile") };
+        var edit = new MenuFlyoutItem { Text = UI.T("Profile.Edit", "Edit details") };
+        var favorite = new MenuFlyoutItem { Text = UI.T("Profile.Favorite.Add", "Add to favorites") };
+        var pin = new MenuFlyoutItem { Text = UI.T("Interaction.Pin", "Pin / unpin Profile") };
+        pin.Click += (_, _) =>
+        {
+            if (host.DataContext is GalleryCardViewModel item)
+                Services.RunUserAction(TogglePinAsync(item.ProfileId), "Gallery.Pin", UI.T("Gallery.RefreshFailed", "Gallery could not be refreshed."));
+        };
+        var compare = new MenuFlyoutItem { Text = UI.T("Interaction.Compare", "Compare") };
+        compare.Click += (_, _) =>
+        {
+            if (host.DataContext is GalleryCardViewModel item) Services.Root?.CompareProfile(item.ProfileId);
+        };
+        var customizeItem = new MenuFlyoutItem { Text = UI.T("Card.Customize", "Customize Card") };
+        var galleryItem = new MenuFlyoutItem { Text = TopBarCustomizeLabel };
+        var menu = new MenuFlyout();
+        menu.Items.Add(open);
+        menu.Items.Add(edit);
+        menu.Items.Add(favorite);
+        menu.Items.Add(pin);
+        menu.Items.Add(compare);
+        menu.Items.Add(customizeItem);
+        menu.Opening += (_, _) =>
+        {
+            var bound = host.DataContext as GalleryCardViewModel;
+            edit.IsEnabled = favorite.IsEnabled = bound?.Kind == Neuterradise.App.Profiles.ProfileKind.Normal;
+            favorite.Text = bound?.IsFavorite == true
+                ? UI.T("Profile.Favorite.Remove", "Remove from favorites")
+                : UI.T("Profile.Favorite.Add", "Add to favorites");
+        };
+        edit.Click += (_, _) => OpenCard(editOnOpen: true);
+        favorite.Click += (_, _) =>
+        {
+            if (host.DataContext is GalleryCardViewModel item)
+                Services.RunUserAction(_vm.SetProfileFavoriteAsync(item.ProfileId, !item.IsFavorite),
+                    "GallerySurface.SetFavorite", UI.T("Profile.FavoriteFailed", "The favorite state could not be saved."));
+        };
+        menu.Items.Add(galleryItem);
+        host.ContextFlyout = menu;
+        galleryItem.Click += (_, _) => OpenTopBarCustomization();
+        open.Click += (_, _) => OpenCard();
+        void OpenCard(bool editOnOpen = false)
+        {
+            if (host.DataContext is not GalleryCardViewModel item) return;
+            HoverVideoCoordinator.Shared.StopAll();
+            _vm.SelectProfile(item.ProfileId);
+            _vm.OpenProfile(item.ProfileId, CaptureOrigin(), editOnOpen);
+        }
+        void CustomizeCard()
+        {
+            if (host.DataContext is not GalleryCardViewModel item) return;
+            HoverVideoCoordinator.Shared.StopAll();
+            var state = new ProfilePresentationState(item.ProfileId, 0, null, item.Appearance);
+            Services.OpenCustomization(CustomizationCategories.Profile,
+                PresentationContext.ForProfile(state, "gallery"), PresentationSlots.ProfileCard);
+        }
+        customizeItem.Click += (_, _) => CustomizeCard();
         var visual = new CardVisual(definition)
         {
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Top,
         };
-        var customize = CreateCardAction(_layout.Scene, () =>
-        {
-            if (host.DataContext is GalleryCardViewModel item)
-            {
-                HoverVideoCoordinator.Shared.StopAll();
-                var state = new ProfilePresentationState(item.ProfileId, 0, null, item.Appearance);
-                Services.OpenCustomization(CustomizationCategories.Profile,
-                    PresentationContext.ForProfile(state, "gallery"), PresentationSlots.ProfileCard);
-            }
-        });
+        var customize = CreateCardAction(_layout.Scene, CustomizeCard);
         customize.Height = CardActionHeight;
         customize.MinHeight = 0;
         customize.HorizontalAlignment = _layout.Scene?.ActionArtwork is not null ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
@@ -846,13 +978,13 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         host.SizeChanged += (_, _) => FitCardVisual(host, visual);
         UpdateHostGeometry(host, visual);
 
-        host.Tapped += (_, _) =>
+        host.Tapped += (_, _) => OpenCard();
+        host.KeyDown += (_, args) =>
         {
-            if (host.DataContext is GalleryCardViewModel item)
+            if (args.Key == Windows.System.VirtualKey.Enter && ReferenceEquals(args.OriginalSource, host))
             {
-                HoverVideoCoordinator.Shared.StopAll();
-                _vm.SelectProfile(item.ProfileId);
-                _vm.OpenProfile(item.ProfileId, CaptureOrigin());
+                args.Handled = true;
+                OpenCard();
             }
         };
         host.PointerEntered += (_, _) =>
@@ -898,6 +1030,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             previousObserver.Dispose();
         }
         host.DataContext = card;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(host, card.DisplayName);
         UpdateHostGeometry(host, visual);
         Services.ProfileSnapshots.Warm(card.ProfileId);
         void UpdateCard() => ApplyCardData(host, visual, card);
@@ -938,6 +1071,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
                 var border = (Border)panel.Children[index];
                 var text = (StackPanel)border.Child;
                 ((TextBlock)text.Children[1]).Text = value;
+                ((TextBlock)text.Children[1]).Tip(value);
             }
 
             SetInfo(details, 0, string.IsNullOrWhiteSpace(card.Overview)
@@ -955,13 +1089,17 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
 
     private void UpdateHostGeometry(Grid host, CardVisual visual)
     {
+        var actionHeight = VisibleCardActionHeight;
+        host.RowDefinitions[1].Height = new GridLength(actionHeight);
+        if (host.Children.OfType<Button>().FirstOrDefault() is { } customize)
+            customize.Visibility = actionHeight > 0 ? Visibility.Visible : Visibility.Collapsed;
         host.Width = double.NaN;
         host.Height = double.NaN;
         host.HorizontalAlignment = HorizontalAlignment.Stretch;
 
         if (IsCatalogue)
         {
-            host.Height = _layout.RowHeight + CardActionHeight;
+            host.Height = _layout.RowHeight + VisibleCardActionHeight;
         }
         else if (_layout.Primitive == CollectionPrimitives.SingleColumn)
         {
@@ -970,19 +1108,19 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             var availableWidth = Math.Max(180, viewportWidth - (2 * UI.PagePadding(viewportWidth)) - 8);
             var visualHeight = Math.Min(320, Math.Max(160, viewportHeight * 0.46));
             host.Width = availableWidth;
-            host.Height = visualHeight + CardActionHeight;
+            host.Height = visualHeight + VisibleCardActionHeight;
             host.HorizontalAlignment = HorizontalAlignment.Center;
         }
         else if (_layout.Primitive == CollectionPrimitives.List)
         {
-            host.Height = _layout.RowHeight + CardActionHeight;
+            host.Height = _layout.RowHeight + VisibleCardActionHeight;
         }
         else if (_layout.Primitive == CollectionPrimitives.Carousel)
         {
             var viewportWidth = Math.Max(180, _field.ActualWidth > 0 ? _field.ActualWidth : _root.ActualWidth);
             var viewportHeight = Math.Max(240, _field.ActualHeight > 0 ? _field.ActualHeight : 540);
             host.Width = Math.Min(_layout.ItemMaxWidth, Math.Max(120, viewportWidth * 0.6));
-            host.Height = Math.Min(Math.Max(120, _layout.RowHeight), Math.Max(160, viewportHeight * 0.52)) + CardActionHeight;
+            host.Height = Math.Min(Math.Max(120, _layout.RowHeight), Math.Max(160, viewportHeight * 0.52)) + VisibleCardActionHeight;
         }
 
         FitCardVisual(host, visual);
@@ -993,7 +1131,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         // Recycled ItemsRepeater hosts may receive a final tiny arrange while unbound.
         if (host.DataContext is not GalleryCardViewModel) return;
         var width = host.ActualWidth;
-        var height = Math.Max(0, host.ActualHeight - CardActionHeight);
+        var height = Math.Max(0, host.ActualHeight - VisibleCardActionHeight);
         if (width <= 0 || height <= 0)
         {
             return;
