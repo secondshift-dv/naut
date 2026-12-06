@@ -79,10 +79,59 @@ function Get-RemoteTagCommit {
 function Invoke-GhChecked {
     param([Parameter(Mandatory = $true)][string[]]$Arguments)
 
-    & gh @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "gh $($Arguments[0]) failed with exit code $LASTEXITCODE."
+    # Serialize release mutations and honor secondary rate limits without retrying unrelated failures.
+    $PSNativeCommandUseErrorActionPreference = $false
+    for ($attempt = 0; $attempt -le 5; $attempt++) {
+        $output = @(& gh @Arguments 2>&1)
+        $exitCode = $LASTEXITCODE
+        $message = ($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine
+        if ($message) { Write-Host $message }
+        if ($exitCode -eq 0) {
+            Start-Sleep -Seconds 2
+            return
+        }
+        if ($attempt -eq 5 -or $message -notmatch '(?i)secondary rate limit|HTTP 429|rate limit exceeded') {
+            throw "gh $($Arguments[0]) failed with exit code $exitCode."
+        }
+        $delay = 60 * [Math]::Pow(2, $attempt)
+        if ($message -match '(?i)retry-after\s*:\s*(\d+)') {
+            $delay = [Math]::Max($delay, [long]$Matches[1])
+        }
+        Write-Host "RELEASE_RATE_LIMIT_RETRY=$($attempt + 1); WAIT_SECONDS=$delay"
+        Start-Sleep -Seconds $delay
     }
+}
+
+function Sync-DraftAssets {
+    param(
+        [Parameter(Mandatory = $true)][string]$Tag,
+        [Parameter(Mandatory = $true)][string]$Repo,
+        [Parameter(Mandatory = $true)][string[]]$Paths,
+        [AllowEmptyCollection()][object[]]$ExistingAssets = @()
+    )
+
+    $inventory = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($asset in $ExistingAssets) {
+        $inventory.Add([string]$asset.name, $asset)
+    }
+    $reused = 0
+    $uploaded = 0
+    foreach ($path in $Paths) {
+        $name = [IO.Path]::GetFileName($path)
+        $info = Get-Item -LiteralPath $path
+        $digest = 'sha256:' + (Get-Sha256Lower -Path $path)
+        if ($inventory.ContainsKey($name)) {
+            $asset = $inventory[$name]
+            if ([long]$asset.size -eq $info.Length -and [string]$asset.digest -ceq $digest) {
+                $reused++
+                continue
+            }
+        }
+        # Only pending or mismatched assets reach upload; the final inventory is independently verified.
+        Invoke-GhChecked -Arguments @('release', 'upload', $Tag, '--repo', $Repo, '--clobber', $path)
+        $uploaded++
+    }
+    Write-Host "DRAFT_ASSETS_REUSED=$reused; UPLOADED=$uploaded"
 }
 
 Push-Location $RepositoryRoot
@@ -292,6 +341,7 @@ try {
     } | Sort-Object -Unique)
     $releaseAssets = @($zipPath, $manifestPath, $signaturePath, $provenancePath, $incrementalMetadataPath) + $sourceCompanionPaths
 
+    $draftAssets = @()
     if ($releaseExists) {
         $releaseInfo = ($releaseViewOutput -join [Environment]::NewLine) | ConvertFrom-Json
         if (-not $releaseInfo.isDraft) {
@@ -319,11 +369,6 @@ try {
             '--notes-file', $notesPath,
             '--draft'
         )
-        Invoke-GhChecked -Arguments (@(
-            'release', 'upload', $tag,
-            '--repo', $Repository,
-            '--clobber'
-        ) + $releaseAssets)
     }
     else {
         $releaseError = $releaseViewOutput -join [Environment]::NewLine
@@ -332,20 +377,17 @@ try {
             throw "Could not determine whether release '$tag' exists: $releaseError"
         }
 
-        Invoke-GhChecked -Arguments (@(
+        Invoke-GhChecked -Arguments @(
             'release', 'create', $tag,
             '--repo', $Repository,
             '--target', $head,
             '--title', "naut $tag",
             '--notes-file', $notesPath,
             '--draft'
-        ) + $releaseAssets)
+        )
     }
 
-    for ($offset = 0; $offset -lt $incrementalAssets.Count; $offset += 20) {
-        $last = [Math]::Min($offset + 19, $incrementalAssets.Count - 1)
-        Invoke-GhChecked -Arguments (@('release', 'upload', $tag, '--repo', $Repository, '--clobber') + $incrementalAssets[$offset..$last])
-    }
+    Sync-DraftAssets -Tag $tag -Repo $Repository -Paths @($releaseAssets + $incrementalAssets) -ExistingAssets @($draftAssets)
 
     $candidateJson = & gh release view $tag --repo $Repository --json isDraft,targetCommitish,assets,body
     if ($LASTEXITCODE -ne 0) { throw 'Could not verify uploaded canonical draft.' }
