@@ -176,3 +176,17 @@ Repeat GC capacity rose while estimated live bytes fell. Forced GC is diagnostic
 | Public build | See [build and release reference](development/build-and-release.md) for shipped source verification and canonical packaging. |
 
 Measurements do not certify production Vault performance, HDD throughput, exhaustive CPU/native ownership, signed upgrades or canonical packaging of uncommitted source. Generated media, traces, dumps and binaries are not source artifacts.
+
+## v0.0.47 component measurements
+
+Controlled component comparisons use isolated synthetic fixtures and the v0.0.46 baseline. They do not represent whole-application throughput or native GPU FPS.
+
+| Component workload | Baseline | Candidate |
+|---|---:|---:|
+| Single Profile query P50 | 0.510 ms | 0.253 ms |
+| Identity ranking, 40 calls against 3,000 identities | 225.902 ms | 88.395 ms |
+| Publication relation SQL, 2,900 relations | 1,011.893 ms | 28.236 ms |
+| Texture preparation, opaque sRGB 1024-square fixture | 155.1 ms | 75.4 ms |
+| Image cache, 200,000 hits, managed allocation | 27,200,040 bytes | 14,400,040 bytes |
+
+The candidate preserves tested query results, ranking order, publication ownership and model output hashes. All 59 normalized plans for built-in definitions and the canonical Contract 4 example matched the public baseline. Headless validation covers the new Contract 5 fields, aperture rendering, mask alpha and resource retirement. Native visual acceptance, sustained playback and real-world face accuracy remain outside these measurements. No catalog schema or inference model change is required.

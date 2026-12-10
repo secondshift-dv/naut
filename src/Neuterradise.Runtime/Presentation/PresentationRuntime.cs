@@ -254,36 +254,34 @@ public sealed class PresentationRuntime
 
     // ---------------------------------------------------------------- resolution
 
-    public ResolvedSelection Resolve(string slot, PresentationContext context, BindingSet? bindings = null)
-    {
-        var descriptor = PresentationSlots.Get(slot);
-        var set = bindings ?? Committed;
-        var chain = new List<ResolutionStep> { new(ResolutionSource.BuiltInDefault, descriptor.Default, null) };
+    private readonly record struct ResolutionCandidate(ResolutionSource Source, DefinitionRef? Definition, string? StateJson);
 
-        void Add(ResolutionSource source, PresentationBinding? binding)
-        {
-            if (binding is not null)
-            {
-                chain.Add(new ResolutionStep(source, binding.Definition, binding.StateJson));
-            }
-        }
+    // One built-in candidate plus at most one for each persisted scope.
+    [System.Runtime.CompilerServices.InlineArray(5)]
+    private struct ResolutionBuffer
+    {
+        private ResolutionCandidate _first;
+    }
+
+    private int CollectCandidates(SlotDescriptor descriptor, PresentationContext context, BindingSet set,
+        Span<ResolutionCandidate> chain)
+    {
+        var slot = descriptor.Id;
+        var count = 1;
+        chain[0] = new(ResolutionSource.BuiltInDefault, descriptor.Default, null);
 
         if (descriptor.AllowsScope(ScopeKind.Global))
-        {
-            Add(ResolutionSource.Global, set.Get(ScopeKind.Global, ScopeIds.Global, slot));
-        }
+            AddCandidate(chain, ref count, ResolutionSource.Global, set.Get(ScopeKind.Global, ScopeIds.Global, slot));
 
         if (descriptor.AllowsScope(ScopeKind.Surface) && context.Surface is { } surface)
-        {
-            Add(ResolutionSource.Surface, set.Get(ScopeKind.Surface, surface, slot));
-        }
+            AddCandidate(chain, ref count, ResolutionSource.Surface, set.Get(ScopeKind.Surface, surface, slot));
 
         if (descriptor.AllowsScope(ScopeKind.Profile) && context.ProfileId is { } profileId)
         {
             var binding = set.Get(ScopeKind.Profile, ScopeIds.Of(profileId), slot);
             if (binding is not null)
             {
-                Add(ResolutionSource.Profile, binding);
+                AddCandidate(chain, ref count, ResolutionSource.Profile, binding);
             }
             else if (BridgedProfileDefinition(slot, context.Profile) is { } bridged)
             {
@@ -292,58 +290,83 @@ public sealed class PresentationRuntime
                 var presetDefault = set.Get(ScopeKind.Global, ScopeIds.Global, slot)?.Definition;
                 if (presetDefault is null || !IsUsable(presetDefault.Value, descriptor.Kind, slot)
                     || BuiltInPresentationCatalog.Normalize(bridged) != descriptor.Default)
-                    chain.Add(new ResolutionStep(ResolutionSource.Profile, bridged, null));
+                    chain[count++] = new(ResolutionSource.Profile, bridged, null);
             }
         }
 
         if (descriptor.AllowsScope(ScopeKind.Item) && context.ItemId is { } itemId)
+            AddCandidate(chain, ref count, ResolutionSource.Item, set.Get(ScopeKind.Item, ScopeIds.Of(itemId), slot));
+
+        return count;
+    }
+
+    private static void AddCandidate(Span<ResolutionCandidate> chain, ref int count,
+        ResolutionSource source, PresentationBinding? binding)
+    {
+        if (binding is not null)
+            chain[count++] = new(source, binding.Definition, binding.StateJson);
+    }
+
+    private (CompiledDefinition? Definition, ResolutionSource Source) SelectDefinition(
+        SlotDescriptor descriptor, ReadOnlySpan<ResolutionCandidate> chain)
+    {
+        var slot = descriptor.Id;
+        for (var i = chain.Length - 1; i >= 0; i--)
         {
-            Add(ResolutionSource.Item, set.Get(ScopeKind.Item, ScopeIds.Of(itemId), slot));
+            if (chain[i].Definition is { } requested
+                && Find(BuiltInPresentationCatalog.Normalize(requested)) is { } candidate
+                && (descriptor.Kind is null || candidate.Kind == descriptor.Kind) && SupportsSlot(candidate, slot))
+                return (candidate, chain[i].Source);
         }
 
-        // Definition: the most specific step whose definition is usable and of the slot's kind.
-        DefinitionRef? definition = null;
-        var source = ResolutionSource.BuiltInDefault;
-        for (var i = chain.Count - 1; i >= 0; i--)
-        {
-            if (chain[i].Definition is { } requested && BuiltInPresentationCatalog.Normalize(requested) is var candidate && IsUsable(candidate, descriptor.Kind, slot))
-            {
-                definition = candidate;
-                source = chain[i].Source;
-                break;
-            }
-        }
+        return (descriptor.Kind is null ? null : FirstSupportingDefinition(descriptor.Kind, slot), ResolutionSource.BuiltInDefault);
+    }
 
-        if (descriptor.Kind is not null && definition is null)
-        {
-            definition = DefinitionsOf(descriptor.Kind).FirstOrDefault(d => SupportsSlot(d, slot))?.Ref;
-        }
+    private CompiledDefinition? FirstSupportingDefinition(string kind, string slot)
+    {
+        var definitions = DefinitionsOf(kind);
+        for (var i = 0; i < definitions.Count; i++)
+            if (SupportsSlot(definitions[i], slot)) return definitions[i];
+        return null;
+    }
+
+    public ResolvedSelection Resolve(string slot, PresentationContext context, BindingSet? bindings = null)
+    {
+        var descriptor = PresentationSlots.Get(slot);
+        ResolutionBuffer buffer = default;
+        Span<ResolutionCandidate> candidates = buffer;
+        var count = CollectCandidates(descriptor, context, bindings ?? Committed, candidates);
+        var (definition, source) = SelectDefinition(descriptor, candidates[..count]);
 
         // State: shallow merge from least to most specific, so a delta only overrides what it names.
         string? state = null;
-        foreach (var step in chain.Where(s => s.StateJson is not null))
+        var chain = new ResolutionStep[count];
+        for (var i = 0; i < count; i++)
         {
-            state = MergeState(state, step.StateJson!);
+            var step = candidates[i];
+            chain[i] = new(step.Source, step.Definition, step.StateJson);
+            if (step.StateJson is null) continue;
+            state = MergeState(state, step.StateJson);
             if (descriptor.IsStateOnly)
-            {
                 source = step.Source;
-            }
         }
 
-        return new ResolvedSelection(slot, definition, state, source, chain);
+        return new ResolvedSelection(slot, definition?.Ref, state, source, chain);
     }
 
     /// <summary>Resolves a slot to a compiled definition. Never returns null for a definition slot.</summary>
     public CompiledDefinition ResolveCompiled(string slot, PresentationContext context, BindingSet? bindings = null)
     {
         var descriptor = PresentationSlots.Get(slot);
-        var resolved = Resolve(slot, context, bindings);
-        return Find(resolved.Definition) is { } resolvedDefinition && SupportsSlot(resolvedDefinition, slot)
-            ? resolvedDefinition
-            : Find(descriptor.Default) is { } defaultDefinition && SupportsSlot(defaultDefinition, slot)
+        ResolutionBuffer buffer = default;
+        Span<ResolutionCandidate> candidates = buffer;
+        var count = CollectCandidates(descriptor, context, bindings ?? Committed, candidates);
+        var (definition, _) = SelectDefinition(descriptor, candidates[..count]);
+        return definition
+            ?? (Find(descriptor.Default) is { } defaultDefinition && SupportsSlot(defaultDefinition, slot)
                 ? defaultDefinition
-                : DefinitionsOf(descriptor.Kind ?? string.Empty).FirstOrDefault(d => SupportsSlot(d, slot))
-                    ?? throw new InvalidOperationException($"No usable definition exists for slot '{slot}'.");
+                : FirstSupportingDefinition(descriptor.Kind ?? string.Empty, slot))
+            ?? throw new InvalidOperationException($"No usable definition exists for slot '{slot}'.");
     }
 
     public T ResolvePlan<T>(string slot, PresentationContext context, BindingSet? bindings = null) where T : class

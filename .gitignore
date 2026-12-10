@@ -21,6 +21,9 @@ out/
 **/node_modules/
 *.tsbuildinfo
 
+# Permanent local synthetic benchmark workspace (never tracked)
+/.test-vault/
+
 # Logs/temp/backups
 *.log
 *.tmp

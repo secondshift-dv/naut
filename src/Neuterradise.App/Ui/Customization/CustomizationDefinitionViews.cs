@@ -390,12 +390,15 @@ public sealed partial class CustomizationCenter
             FrameworkElement? Region(string id) => id switch
             {
                 "banner" when plan.BannerArtwork is { } artwork => new ArtworkCompositionView(artwork,
-                    role => role == "artwork" ? new SkImageView { Source = _bannerSource, PlaceholderToken = "surface1" } : null),
-                "identity" => plan.Visuals is null ? UI.V(4, UI.Text(_subject?.Detail.DisplayName ?? _launchRequest?.ProfileDisplayName ?? "Profile", "hero", "accent", 2),
+                    role => role == "artwork" ? new SkImageView { Source = _bannerSource, PlaceholderToken = "surface1", Aperture = plan.BannerAperture } : null),
+                "identity" => plan.Visuals is null && plan.Identity is null && plan.Tools is null ? UI.V(4, UI.Text(_subject?.Detail.DisplayName ?? _launchRequest?.ProfileDisplayName ?? "Profile", "hero", "accent", 2),
                     UI.Text(_subject?.Detail.CategoryName ?? string.Empty, "body", "textSecondary", 1)).Align(vertical: VerticalAlignment.Center)
                     : ProfileIdentityView.Create(_subject?.Detail.DisplayName ?? _launchRequest?.ProfileDisplayName ?? "Profile",
                     _subject?.Detail.CategoryName, [], _subject?.Detail.Rating, _subject?.Detail.IsFavorite ?? false,
-                    layout.IdentityAlignment, showTags: false, paper: true, visuals: plan.Visuals),
+                    layout.IdentityAlignment, showTags: false, paper: true,
+                    actions: scene.HasRegion("profile-tools") ? null : ProfileIdentityView.PreviewTools(plan.Tools, true),
+                    visuals: plan.Visuals, presentation: plan.Identity),
+                "profile-tools" => ProfileIdentityView.PreviewTools(plan.Tools, true),
                 "cover" => new SkImageView { Source = _coverSource, Width = 176, Height = 176, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
                 "tags" => plan.Visuals?.GetValueOrDefault("tags") is { } tagsStyle
                     ? DetailLayout.Heading(UI.T("Profile.Tags", "Tags"), null, "icon.profile.tag", tagsStyle).Margin(12)
@@ -512,13 +515,12 @@ public sealed partial class CustomizationCenter
             stage.Children.Add(cover);
         }
 
-        var identity = UI.V(
-            3,
-            UI.Text(
-                _subject?.Detail.DisplayName ?? _launchRequest?.ProfileDisplayName ?? "Profile",
-                "micro",
-                maxLines: 1),
-            UI.Text(_subject?.Detail.CategoryName ?? string.Empty, "micro", "textMuted", 1));
+        FrameworkElement identity = plan.Identity is not null || plan.Visuals?.ContainsKey("name") == true || plan.Visuals?.ContainsKey("category") == true
+            ? ProfileIdentityView.Create(_subject?.Detail.DisplayName ?? _launchRequest?.ProfileDisplayName ?? "Profile",
+                _subject?.Detail.CategoryName, [], _subject?.Detail.Rating, _subject?.Detail.IsFavorite ?? false,
+                layout.IdentityAlignment, showTags: false, visuals: plan.Visuals, presentation: plan.Identity)
+            : UI.V(3, UI.Text(_subject?.Detail.DisplayName ?? _launchRequest?.ProfileDisplayName ?? "Profile", "micro", maxLines: 1),
+                UI.Text(_subject?.Detail.CategoryName ?? string.Empty, "micro", "textMuted", 1));
         identity.VerticalAlignment = VerticalAlignment.Top;
         var identityTop = layout.BannerMode == ProfileLayoutBannerMode.None
             ? 62

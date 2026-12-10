@@ -108,9 +108,18 @@ public sealed class InspectorPanel : IDisposable
             BorderBrush = ThemeRuntime.Current.Brush("borderDefault"),
             BorderThickness = new Thickness(1, 0, 0, 0),
         };
-        View.SizeChanged += (_, args) => _preview.Height = _phone is null
+        if (theme.Inspector is { } inspector && View is Border panel)
+        {
+            var palette = ThemeRuntime.Current;
+            if (inspector.Background is { } background) panel.Background = palette.Brush(background);
+            if (inspector.Border is { } border) panel.BorderBrush = palette.Brush(border);
+            if (inspector.PreviewFill is { } fill) previewFrame.Background = palette.Brush(fill);
+            if (inspector.PreviewBorder is { } previewBorder) previewFrame.BorderBrush = palette.Brush(previewBorder);
+            if (inspector.PreviewRadius is { } radius) previewFrame.CornerRadius = new CornerRadius(radius);
+        }
+        View.SizeChanged += (_, args) => _preview.Height = theme.Inspector?.PreviewHeight(args.NewSize.Height) ?? (_phone is null
             ? Math.Clamp(args.NewSize.Height * 0.30, 64, 220)
-            : Math.Clamp(args.NewSize.Height * 0.30, 100, 210);
+            : Math.Clamp(args.NewSize.Height * 0.30, 100, 210));
         _preview.SizeChanged += (_, _) => UpdateImagePreviewTransform();
         _preview.IsTabStop = true;
         _preview.DoubleTapped += (_, args) =>

@@ -16,6 +16,7 @@ public sealed class ProfilingRequestDispatcher : IDisposable
     private readonly SemaphoreSlim _requestSlots =
         new(MaximumConcurrentLongRunningRequests, MaximumConcurrentLongRunningRequests);
     private readonly FaceAnalyzer _faceAnalysis;
+    private readonly SFaceRecognizerCache _sfaceCache = new();
     private readonly IdentityIndexCache _indexCache;
     private readonly IdentityMatcher _candidateMatcher;
     private readonly StillExtractor _stillFrames;
@@ -41,14 +42,18 @@ public sealed class ProfilingRequestDispatcher : IDisposable
 
     public void Dispose()
     {
-        ReleaseRuntimeResources();
-        if (_inFlightTasks.Count > 0)
+        try
         {
-            Task.WhenAll(_inFlightTasks.Values.ToArray()).GetAwaiter().GetResult();
+            ReleaseRuntimeResources();
+            if (_inFlightTasks.Count > 0)
+                Task.WhenAll(_inFlightTasks.Values.ToArray()).GetAwaiter().GetResult();
         }
-
-        _requestSlots.Dispose();
-        _indexCache.Dispose();
+        finally
+        {
+            _sfaceCache.Dispose();
+            _requestSlots.Dispose();
+            _indexCache.Dispose();
+        }
     }
 
     public async Task<int> RunAsync(ProfilingClientTransport client, CancellationToken cancellationToken = default)
@@ -492,7 +497,7 @@ public sealed class ProfilingRequestDispatcher : IDisposable
         await client.WriteEnvelopeAsync(errorEnv, cancellationToken).ConfigureAwait(false);
     }
 
-    private static FaceAnalyzer CreateDefaultFaceAnalysis() =>
+    private FaceAnalyzer CreateDefaultFaceAnalysis() =>
         new(
             new OpenCvFaceImageSource(),
             CreateYuNetAdapter,
@@ -520,7 +525,7 @@ public sealed class ProfilingRequestDispatcher : IDisposable
         }
     }
 
-    private static IFaceEmbeddingAdapter CreateSFaceAdapter(FaceAnalysisRequest request)
+    private IFaceEmbeddingAdapter CreateSFaceAdapter(FaceAnalysisRequest request)
     {
         var path = ResolveModelPath(
             request.SFaceModelId,
@@ -530,7 +535,7 @@ public sealed class ProfilingRequestDispatcher : IDisposable
             SFaceEmbeddingExtractor.ArtifactFileName);
         try
         {
-            return new SFaceEmbeddingExtractor(path);
+            return new SFaceEmbeddingExtractor(path, _sfaceCache);
         }
         catch (FaceModelsUnavailableException)
         {

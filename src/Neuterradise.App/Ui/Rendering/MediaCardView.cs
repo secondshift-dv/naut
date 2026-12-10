@@ -19,6 +19,8 @@ public sealed class MediaCardView : Grid, IDisposable
     private readonly Grid _mediaHost = new();
     private readonly Grid _playbackHost = new() { IsHitTestVisible = false };
     private readonly SkImageView _image = new();
+    private SkImageView? _artworkOverlay;
+    private ComponentVisualStyle? _appliedMetadataVisual;
     private readonly IconView _placeholder = new("icon.media.model", 32, "textMuted")
     {
         IsHitTestVisible = false,
@@ -209,6 +211,8 @@ public sealed class MediaCardView : Grid, IDisposable
     {
         MaxWidth = layout.CardWidth;
         MaxHeight = layout.CardHeight;
+        if (_layout.Aperture != layout.Aperture || _layout.Fit != layout.Fit)
+            HoverVideoCoordinator.Shared.Release(_playbackHost);
         _layout = layout;
         var theme = ThemeRuntime.Current;
         var side = layout.MetadataPlacement == MediaMetadataPlacement.Side;
@@ -224,6 +228,7 @@ public sealed class MediaCardView : Grid, IDisposable
         Grid.SetColumnSpan(_frame, side ? 1 : 2);
         ConfigureMetadata(layout.MetadataPlacement);
         ConfigureLiveChrome(layout.MetadataPlacement == MediaMetadataPlacement.LiveOverlay);
+        ApplyArtworkOverlay(layout);
         _hearts.ShowDecorativeHeart = layout.ShowDecorativeHeart;
         _liveHeart.Visibility = _live && layout.ShowDecorativeHeart ? Visibility.Visible : Visibility.Collapsed;
         ApplyControlVisuals(layout.Visuals);
@@ -233,10 +238,12 @@ public sealed class MediaCardView : Grid, IDisposable
         _frame.CornerRadius = _live ? new CornerRadius(0) : below
             ? new CornerRadius(layout.FrameRadius, layout.FrameRadius, 0, 0)
             : new CornerRadius(layout.FrameRadius);
-        _metadata.CornerRadius = below
-            ? new CornerRadius(0, 0, layout.FrameRadius, layout.FrameRadius)
-            : new CornerRadius(0);
+        _metadata.CornerRadius = layout.Visuals?.GetValueOrDefault("metadata")?.Radius is { } metadataRadius
+            ? new CornerRadius(metadataRadius)
+            : below ? new CornerRadius(0, 0, layout.FrameRadius, layout.FrameRadius) : new CornerRadius(0);
         _image.CornerRadiusValue = _live ? 0 : Math.Max(0, layout.FrameRadius - layout.FrameThickness);
+        _image.Aperture = layout.Aperture;
+        _frame.Background = theme.Brush(layout.Aperture is null ? "surface2" : "transparent");
         _innerFrame.CornerRadius = new CornerRadius(Math.Max(0, layout.FrameRadius - 4));
 
         var layered = !_live && layout.FrameStyle is (MediaFrameStyle.Double or MediaFrameStyle.Gallery or MediaFrameStyle.Luminous or MediaFrameStyle.Neon);
@@ -256,6 +263,30 @@ public sealed class MediaCardView : Grid, IDisposable
         }
 
         UpdateVisual();
+    }
+
+    private void ApplyArtworkOverlay(MediaLayoutDefinition layout)
+    {
+        if (layout.ArtworkOverlayPath is null)
+        {
+            if (_artworkOverlay is { } old)
+            {
+                old.Source = null;
+                _mediaHost.Children.Remove(old);
+                _artworkOverlay = null;
+            }
+            return;
+        }
+        if (_artworkOverlay is null)
+        {
+            _artworkOverlay = new SkImageView
+            {
+                PlaceholderToken = "transparent", Transform = MediaTransformState.Default with { Fit = "stretch" },
+                IsHitTestVisible = false,
+            };
+            _mediaHost.Children.Insert(_mediaHost.Children.IndexOf(_placeholder) + 1, _artworkOverlay);
+        }
+        _artworkOverlay.Source = ImageRef.FromPath(layout.ArtworkOverlayPath, 512, layout.ArtworkOverlayIdentity);
     }
 
     private void ApplyControlVisuals(IReadOnlyDictionary<string, ComponentVisualStyle>? visuals)
@@ -320,7 +351,8 @@ public sealed class MediaCardView : Grid, IDisposable
     {
         var live = placement == MediaMetadataPlacement.LiveOverlay;
         var overlay = live || placement is MediaMetadataPlacement.HoverOverlay or MediaMetadataPlacement.PersistentOverlay;
-        if (_metadataPlacement != placement)
+        var placementChanged = _metadataPlacement != placement;
+        if (placementChanged)
         {
             // Reparent only the single metadata subtree when the presentation placement changes.
             _mediaHost.Children.Remove(_metadata);
@@ -335,18 +367,31 @@ public sealed class MediaCardView : Grid, IDisposable
             Grid.SetColumnSpan(_metadata, placement == MediaMetadataPlacement.Below ? 2 : 1);
             _metadata.HorizontalAlignment = HorizontalAlignment.Stretch;
             _metadata.VerticalAlignment = overlay ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
-            _metadata.Padding = placement switch
+        }
+        var style = _layout.Visuals?.GetValueOrDefault("metadata");
+        var theme = ThemeRuntime.Current;
+        if (placementChanged || style != _appliedMetadataVisual)
+        {
+            var padding = placement switch
             {
                 MediaMetadataPlacement.LiveOverlay => new Thickness(6, 0, 25, 6),
                 MediaMetadataPlacement.Side => new Thickness(10, 8, 8, 8),
                 MediaMetadataPlacement.Below => new Thickness(8, 5, 8, 6),
                 _ => new Thickness(8, 6, 8, 6),
             };
+            _metadata.Padding = new Thickness(style?.HorizontalPadding ?? padding.Left, style?.VerticalPadding ?? padding.Top,
+                style?.HorizontalPadding ?? padding.Right, style?.VerticalPadding ?? padding.Bottom);
             for (var i = 0; i < _metadataLines.Length; i++)
-                ThemeRuntime.Current.ApplyType(_metadataLines[i], i == 0 ? "caption" : "micro",
-                    live ? "onMediaPrimary" : overlay ? i == 0 ? "onMediaPrimary" : "onMediaSecondary" : i == 0 ? "textSecondary" : "textMuted");
+                theme.ApplyType(_metadataLines[i], i == 0 ? "caption" : "micro",
+                    style?.TextColor ?? (live ? "onMediaPrimary" : overlay ? i == 0 ? "onMediaPrimary" : "onMediaSecondary" : i == 0 ? "textSecondary" : "textMuted"),
+                    style?.TextSize, style?.TextWeight, style?.FontRole);
+            if (style is not null || _appliedMetadataVisual is not null)
+                theme.ApplyType(_liveTitle, "caption", style?.TextColor ?? "onMediaPrimary", style?.TextSize, style?.TextWeight, style?.FontRole);
+            _appliedMetadataVisual = style;
         }
-        _metadata.Background = ThemeRuntime.Current.Brush(live ? "transparent" : overlay ? "mediaOverlay" : "surface2");
+        _liveFooter.Height = _layout.GetLiveFooterHeight();
+        _liveFooter.Background = theme.Brush(style?.Fill ?? "#FF000000");
+        _metadata.Background = theme.Brush(style?.Fill ?? (live ? "transparent" : overlay ? "mediaOverlay" : "surface2"));
         _metadata.Opacity = placement == MediaMetadataPlacement.HoverOverlay ? 0 : 1;
     }
 
@@ -398,9 +443,11 @@ public sealed class MediaCardView : Grid, IDisposable
         var thickness = _live || _layout.FrameStyle == MediaFrameStyle.None ? 0 : _layout.FrameThickness;
         _frame.BorderBrush = theme.Brush(_layout.FrameColor.Replace("token:", string.Empty, StringComparison.Ordinal));
         _frame.BorderThickness = new Thickness(thickness);
-        _metadata.BorderBrush = _frame.BorderBrush;
-        _metadata.BorderThickness = _layout.MetadataPlacement == MediaMetadataPlacement.Below
-            ? new Thickness(thickness, 0, thickness, thickness) : new Thickness(0);
+        var metadataStyle = _layout.Visuals?.GetValueOrDefault("metadata");
+        _metadata.BorderBrush = metadataStyle?.Border is { } metadataBorder ? theme.Brush(metadataBorder) : _frame.BorderBrush;
+        _metadata.BorderThickness = metadataStyle?.BorderWidth is { } metadataBorderWidth ? new Thickness(metadataBorderWidth)
+            : _layout.MetadataPlacement == MediaMetadataPlacement.Below
+                ? new Thickness(thickness, 0, thickness, thickness) : new Thickness(0);
         _selectionOutline.BorderBrush = theme.Brush(_layout.SelectedFrameColor.Replace("token:", string.Empty, StringComparison.Ordinal));
         _selectionOutline.Visibility = card.IsSelected ? Visibility.Visible : Visibility.Collapsed;
 
@@ -526,7 +573,8 @@ public sealed class MediaCardView : Grid, IDisposable
 
         if (card.IsVideo && card.HoverPath is { } hoverPath)
         {
-            HoverVideoCoordinator.Shared.Play(_playbackHost, hoverPath);
+            HoverVideoCoordinator.Shared.Play(_playbackHost, hoverPath,
+                _layout.Aperture is null ? null : _image.Transform, _layout.Aperture);
         }
     }
 

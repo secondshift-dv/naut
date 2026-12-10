@@ -292,8 +292,11 @@ public sealed class DerivedImageLoader : IDisposable
         {
             if (_entries.TryGetValue(key, out var node))
             {
-                _recency.Remove(node);
-                _recency.AddFirst(node);
+                if (_recency.First != node)
+                {
+                    _recency.Remove(node);
+                    _recency.AddFirst(node);
+                }
                 Interlocked.Increment(ref _hits);
                 return node.Value.Acquire();
             }
@@ -316,8 +319,11 @@ public sealed class DerivedImageLoader : IDisposable
         {
             if (_entries.TryGetValue(key, out var node))
             {
-                _recency.Remove(node);
-                _recency.AddFirst(node);
+                if (_recency.First != node)
+                {
+                    _recency.Remove(node);
+                    _recency.AddFirst(node);
+                }
                 Interlocked.Increment(ref _hits);
                 return node.Value.Acquire();
             }
@@ -343,8 +349,11 @@ public sealed class DerivedImageLoader : IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_entries.TryGetValue(key, out var node))
             {
-                _recency.Remove(node);
-                _recency.AddFirst(node);
+                if (_recency.First != node)
+                {
+                    _recency.Remove(node);
+                    _recency.AddFirst(node);
+                }
                 Interlocked.Increment(ref _hits);
                 return node.Value.Acquire();
             }
@@ -384,8 +393,11 @@ public sealed class DerivedImageLoader : IDisposable
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (_entries.TryGetValue(key, out var node))
             {
-                _recency.Remove(node);
-                _recency.AddFirst(node);
+                if (_recency.First != node)
+                {
+                    _recency.Remove(node);
+                    _recency.AddFirst(node);
+                }
                 Interlocked.Increment(ref _hits);
                 return node.Value.Acquire();
             }
@@ -638,15 +650,24 @@ public sealed class DerivedImageLoader : IDisposable
         Clear();
     }
 
-    private sealed class Entry(ImageKey key, object image, long bytes)
+    private sealed class Entry
     {
         private readonly Lock _sync = new();
+        private readonly Action _release;
         private int _leases;
         private bool _retired;
 
-        public ImageKey Key { get; } = key;
-        public object Image { get; } = image;
-        public long Bytes { get; } = bytes;
+        public Entry(ImageKey key, object image, long bytes)
+        {
+            Key = key;
+            Image = image;
+            Bytes = bytes;
+            _release = Release;
+        }
+
+        public ImageKey Key { get; }
+        public object Image { get; }
+        public long Bytes { get; }
 
         public ImageLease? Acquire()
         {
@@ -658,7 +679,7 @@ public sealed class DerivedImageLoader : IDisposable
                 }
 
                 _leases++;
-                return new ImageLease(Image, Release);
+                return new ImageLease(Image, _release);
             }
         }
 

@@ -477,7 +477,7 @@ public sealed class ImportPublicationCoordinator
             DELETE FROM profile_media
             WHERE publication_import_unit_id = $unitId
               AND relation_type <> 'OWNER'
-              AND NOT EXISTS (SELECT 1 FROM ({retainedMedia}) retained WHERE retained.media_id = profile_media.media_id);
+              AND media_id NOT IN (SELECT retained.media_id FROM ({retainedMedia}) retained WHERE retained.media_id IS NOT NULL);
             UPDATE profile_media
             SET publication_import_unit_id = NULL
             WHERE publication_import_unit_id = $unitId

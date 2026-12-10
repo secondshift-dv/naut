@@ -34,6 +34,9 @@ public sealed class MediaGridPanel : IDisposable
     private string _browse = "wall";
     private MediaCollectionPlan? _collection;
     private int _observedPage;
+    private ComboBox? _relationDropdown;
+    private ComboBox? _orderDropdown;
+    private PaginationBar? _pager;
 
     public MediaGridPanel(AppServices services, MediaGridViewModel vm, Func<PresentationContext> context, Func<string, PresentationContext, CompiledDefinition>? resolve = null, Action? bringMediaIntoView = null)
     {
@@ -79,6 +82,8 @@ public sealed class MediaGridPanel : IDisposable
             () => _vm.PageSize,
             size => _vm.PageSize = size,
             _vm.GoToPage);
+        _pager = pager;
+        pager.ApplyPresentation(_layout.Pager, _layout.Dropdowns?.GetValueOrDefault("pageSize"), false);
         _bag.Add(pager);
         _root.Children.Add(pager.View.Margin(0, 8, 0, 0).At(2));
 
@@ -117,7 +122,15 @@ public sealed class MediaGridPanel : IDisposable
         }
 
         HoverVideoCoordinator.Shared.StopAll();
+        var dropdownChanged = _layout.Dropdowns != next.Dropdowns;
+        var pagerChanged = _layout.Pager != next.Pager || dropdownChanged;
         _layout = next;
+        if (dropdownChanged)
+        {
+            if (_relationDropdown is not null) ThemeRuntime.Current.RefreshRegisteredControl(_relationDropdown);
+            if (_orderDropdown is not null) ThemeRuntime.Current.RefreshRegisteredControl(_orderDropdown);
+        }
+        if (pagerChanged) _pager?.ApplyPresentation(next.Pager, next.Dropdowns?.GetValueOrDefault("pageSize"), false);
         ApplyBrowse();
         foreach (var view in _views)
         {
@@ -254,8 +267,10 @@ public sealed class MediaGridPanel : IDisposable
             nameof(MediaGridViewModel.IsFavoriteOnly)));
         relation.MinWidth = 120;
         sort.MinWidth = 136;
-        ThemeRuntime.Current.TrackControlFamily(relation, "input", contrastComboBox: true);
-        ThemeRuntime.Current.TrackControlFamily(sort, "input", contrastComboBox: true);
+        _relationDropdown = relation;
+        _orderDropdown = sort;
+        ThemeRuntime.Current.TrackControlFamily(relation, "input", contrastComboBox: true, dropdown: () => _layout.Dropdowns?.GetValueOrDefault("relation"));
+        ThemeRuntime.Current.TrackControlFamily(sort, "input", contrastComboBox: true, dropdown: () => _layout.Dropdowns?.GetValueOrDefault("order"));
         relation.Tip(UI.T("Inspector.Associations", "Associations"));
         sort.Tip(UI.T("Gallery.Sort", "Sort"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(relation, UI.T("Inspector.Associations", "Associations"));

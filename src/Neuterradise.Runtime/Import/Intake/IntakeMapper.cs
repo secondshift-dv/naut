@@ -220,12 +220,7 @@ public static class IntakeMapper
                 // Search semantics follow the containing filesystem/directory. The returned entry
                 // carries the actual persisted casing. Prefer an exact ordinal name if more than one
                 // result is possible, which is the distinguishing case for case-sensitive folders.
-                var matches = Directory
-                    .EnumerateFileSystemEntries(current, segment, SearchOption.TopDirectoryOnly)
-                    .ToList();
-                var chosen = matches.FirstOrDefault(path =>
-                                 string.Equals(Path.GetFileName(path), segment, StringComparison.Ordinal))
-                             ?? matches.FirstOrDefault();
+                var chosen = FindEntry(current, segment);
                 if (chosen is null)
                 {
                     return fullPath;
@@ -243,6 +238,18 @@ public static class IntakeMapper
             // casing must not invent identity; preserve the normalized caller path as the safe fallback.
             return fullPath;
         }
+    }
+
+    private static string? FindEntry(string parent, string segment)
+    {
+        string? first = null;
+        foreach (var path in Directory.EnumerateFileSystemEntries(parent, segment, SearchOption.TopDirectoryOnly))
+        {
+            first ??= path;
+            if (string.Equals(Path.GetFileName(path), segment, StringComparison.Ordinal))
+                return path;
+        }
+        return first;
     }
 
     private static MappedUnitPlan CombineIntoBatch(

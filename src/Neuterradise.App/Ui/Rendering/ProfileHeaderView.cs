@@ -29,35 +29,118 @@ public sealed record ProfileHeaderViewState(
     IReadOnlyList<ProfileTagAssignment>? Tags = null,
     Func<FrameworkElement>? DetailsFactory = null, ImageRef? BannerPoster = null,
     bool IndependentModules = false, ArtworkPlan? BannerArtwork = null,
-    MediaResourceAuthority? BannerAuthority = null, Guid? BannerPrimaryMediaId = null, bool FocusedBanner = false, MediaTransformState? FocusedTransform = null, EffectPlan? FocusedEffect = null, bool Paper = false);
+    MediaResourceAuthority? BannerAuthority = null, Guid? BannerPrimaryMediaId = null, bool FocusedBanner = false, MediaTransformState? FocusedTransform = null, EffectPlan? FocusedEffect = null, bool Paper = false, FigurePresentationPlan? FigurePresentation = null,
+    MediaAperturePlan? BannerAperture = null, ComponentVisualStyle? TagStyle = null);
 
 public static class ProfileIdentityView
 {
+    internal static FrameworkElement ArrangeTools(ProfileToolsPresentationPlan? plan, IReadOnlyDictionary<string, Button> buttons)
+    {
+        if (plan is null) return new VariableWrap(8, buttons.Values.Cast<UIElement>().ToArray());
+        Panel panel = plan.Orientation == "column" ? UI.V(plan.Spacing) : new VariableWrap(plan.Spacing);
+        var overflow = UI.V(plan.Spacing);
+        foreach (var id in plan.OrderedActions())
+        {
+            if (!buttons.TryGetValue(id, out var button)) continue;
+            if (plan.Styles?.ContainsKey(id) == true && plan.StyleFor(id) is { } local)
+                ThemeRuntime.Current.SetButtonScope(button, local);
+            if (plan.Hidden.Contains(id, StringComparer.Ordinal))
+            {
+                overflow.Children.Add(button);
+                continue;
+            }
+            if (plan.IconOnly.Contains(id, StringComparer.Ordinal) && button.Content is Panel content
+                && content.Children.OfType<IconView>().FirstOrDefault() is { } icon)
+            {
+                content.Children.Remove(icon);
+                button.Content = icon;
+                button.Tip(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button));
+            }
+            panel.Children.Add(button);
+        }
+        if (overflow.Children.Count > 0)
+        {
+            var label = UI.T("SurfaceText.More.actions.3E0C81A7", "More actions");
+            var more = UI.IconButton("icon.action.more", label, null);
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(more, label);
+            var scroll = UI.Scroll(overflow);
+            scroll.MaxHeight = 400;
+            var flyout = new Flyout { Content = scroll };
+            foreach (var button in overflow.Children.OfType<Button>()) button.Click += (_, _) => flyout.Hide();
+            more.Flyout = flyout;
+            panel.Children.Add(more);
+            if (plan.Style is { } overflowStyle) ThemeRuntime.Current.SetButtonScope(overflow, overflowStyle);
+        }
+        if (plan.Style is { } style) ThemeRuntime.Current.SetButtonScope(panel, style);
+        return panel;
+    }
+
+    internal static FrameworkElement? PreviewTools(ProfileToolsPresentationPlan? plan, bool showMedia)
+    {
+        if (plan is null) return null;
+        var buttons = new Dictionary<string, Button>(StringComparer.Ordinal)
+        {
+            ["back"] = UI.Button(UI.T("Common.Back", "Back"), kind: ButtonKind.Ghost, icon: "icon.action.back"),
+            ["edit"] = UI.Button(UI.T("Profile.Edit", "Edit details"), icon: "icon.action.edit"),
+            ["private-note"] = UI.Button(UI.T("Profile.PrivateNote", "Private note"), icon: "icon.action.note"),
+            ["add-media"] = UI.Button(UI.T("Profile.AddMedia", "Add media"), kind: ButtonKind.Primary, icon: "icon.media.add"),
+            ["open-folder"] = UI.Button(UI.T("Profile.OpenFolder", "Open folder"), kind: ButtonKind.Ghost, icon: "icon.action.open-folder"),
+        };
+        if (showMedia) buttons["jump-media"] = UI.Button(UI.T("Profile.JumpToMedia", "Go to Media"), kind: ButtonKind.Ghost, icon: "icon.navigation.gallery");
+        return ArrangeTools(plan, buttons);
+    }
     public static FrameworkElement Create(
         string name, string? category, IReadOnlyList<string> tags, int? rating, bool isFavorite,
         ProfileLayoutIdentityAlignment alignment, Action<int>? onRating = null, ICommand? favoriteCommand = null,
         string? favoriteTooltip = null,
         FrameworkElement? actions = null, FrameworkElement? status = null,
         IReadOnlyList<ProfileTagAssignment>? assignedTags = null, bool showTags = true, bool paper = false,
-        IReadOnlyDictionary<string, ComponentVisualStyle>? visuals = null)
+        IReadOnlyDictionary<string, ComponentVisualStyle>? visuals = null, IdentityPresentationPlan? presentation = null)
     {
+        var nameStyle = visuals?.GetValueOrDefault("name");
+        var categoryStyle = visuals?.GetValueOrDefault("category");
         var nameView = UI.Text(name, "hero", paper ? "accent" : null, maxLines: 2).Tip(name);
+        if (nameStyle is not null)
+            ThemeRuntime.Current.ApplyType(nameView, "hero", nameStyle.TextColor ?? (paper ? "textAccent" : null), nameStyle.TextSize,
+                nameStyle.TextWeight, nameStyle.FontRole);
+        nameView.TextAlignment = alignment switch
+        {
+            ProfileLayoutIdentityAlignment.Center => TextAlignment.Center,
+            ProfileLayoutIdentityAlignment.Right => TextAlignment.Right,
+            _ => TextAlignment.Left,
+        };
+        TextBlock[] nameStrokes = [];
+        FrameworkElement nameElement = nameView;
+        if (nameStyle?.OutlineColor is { } outline)
+            nameElement = UI.OutlinedText(nameView, "hero", outline, nameStyle.OutlineWidth ?? 1, 1, out nameStrokes,
+                nameStyle.TextSize, nameStyle.TextWeight, nameStyle.FontRole);
         var taxonomy = new VariableWrap(6);
         if (!string.IsNullOrWhiteSpace(category))
         {
-            taxonomy.Children.Add(new Border
+            var categoryView = UI.Text(category, "micro", "textPrimary");
+            if (categoryStyle is not null)
+                ThemeRuntime.Current.ApplyType(categoryView, "micro", categoryStyle.TextColor ?? "textPrimary", categoryStyle.TextSize,
+                    categoryStyle.TextWeight, categoryStyle.FontRole);
+            FrameworkElement categoryElement = categoryView;
+            if (categoryStyle?.OutlineColor is { } categoryOutline)
+                categoryElement = UI.OutlinedText(categoryView, "micro", categoryOutline, categoryStyle.OutlineWidth ?? 1, 1, out _,
+                    categoryStyle.TextSize, categoryStyle.TextWeight, categoryStyle.FontRole);
+            var categoryChip = new Border
             {
-                Child = UI.Text(category, "micro", "textPrimary"),
+                Child = categoryElement,
                 Padding = new Thickness(7, 2, 7, 2),
                 CornerRadius = new CornerRadius(5),
                 BorderBrush = ThemeRuntime.Current.Brush("borderDefault"),
                 BorderThickness = new Thickness(1),
                 Background = ThemeRuntime.Current.Brush("transparent"),
                 VerticalAlignment = VerticalAlignment.Center,
-            });
+            };
+            UI.ApplyComponentChrome(categoryChip, categoryStyle);
+            taxonomy.Children.Add(categoryChip);
         }
 
-        if (showTags && assignedTags is { Count: > 0 }) taxonomy.Children.Add(TagCapsules.Create(assignedTags));
+        if (showTags && assignedTags is { Count: > 0 })
+            taxonomy.Children.Add(TagCapsules.Create(assignedTags, style: visuals?.GetValueOrDefault("tagChip")));
         var ratingStyle = visuals?.GetValueOrDefault("rating");
         var favoriteStyle = visuals?.GetValueOrDefault("favorite");
         var stars = UI.H(3);
@@ -100,17 +183,34 @@ public static class ProfileIdentityView
         }
         stars.VerticalAlignment = VerticalAlignment.Center;
         favorite.VerticalAlignment = VerticalAlignment.Center;
-        var preferences = UI.H(10, stars, favorite);
+        var stackedPreferences = presentation?.Preferences == "column";
+        var preferences = stackedPreferences ? UI.V(4, stars, favorite) : UI.H(10, stars, favorite);
         stars.Visibility = !paper && onRating is null && rating is not > 0 ? Visibility.Collapsed : Visibility.Visible;
         favorite.Visibility = !paper && favoriteCommand is null && !isFavorite ? Visibility.Collapsed : Visibility.Visible;
         preferences.Visibility = stars.Visibility == Visibility.Collapsed && favorite.Visibility == Visibility.Collapsed
             ? Visibility.Collapsed : Visibility.Visible;
         taxonomy.Visibility = taxonomy.Children.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        var content = paper ? UI.V(6, nameView, taxonomy, preferences, actions, status) : UI.V(8, taxonomy, nameView, preferences, actions, status);
+        var nameFirst = presentation?.Order switch
+        {
+            "name-first" => true,
+            "category-first" => false,
+            _ => paper,
+        };
+        var spacing = presentation?.Spacing ?? (paper ? 6 : 8);
+        var content = nameFirst ? UI.V(spacing, nameElement, taxonomy, preferences, actions, status)
+            : UI.V(spacing, taxonomy, nameElement, preferences, actions, status);
         content.SizeChanged += (_, args) =>
         {
-            var size = ThemeRuntime.Current.TypeStyle("hero").Size;
-            nameView.FontSize = args.NewSize.Width < 420 ? Math.Min(28, size) : size;
+            var size = nameStyle?.TextSize ?? ThemeRuntime.Current.TypeStyle("hero").Size;
+            if (nameStyle is not null)
+            {
+                var compact = args.NewSize.Width < 420 ? Math.Min(28, size) : nameStyle.TextSize;
+                ThemeRuntime.Current.ApplyType(nameView, "hero", nameStyle.TextColor ?? (paper ? "textAccent" : null),
+                    compact, nameStyle.TextWeight, nameStyle.FontRole);
+                foreach (var stroke in nameStrokes)
+                    ThemeRuntime.Current.ApplyType(stroke, "hero", nameStyle.OutlineColor, compact, nameStyle.TextWeight, nameStyle.FontRole);
+            }
+            else nameView.FontSize = args.NewSize.Width < 420 ? Math.Min(28, size) : size;
         };
         if (alignment == ProfileLayoutIdentityAlignment.Center)
         {
@@ -128,14 +228,33 @@ public static class ProfileIdentityView
             if (actions is not null) actions.HorizontalAlignment = HorizontalAlignment.Right;
             content.HorizontalAlignment = HorizontalAlignment.Right;
         }
-        return new Border
+        if (stackedPreferences)
         {
-            Child = content, Padding = new Thickness(12),
+            stars.HorizontalAlignment = favorite.HorizontalAlignment = alignment switch
+            {
+                ProfileLayoutIdentityAlignment.Center => HorizontalAlignment.Center,
+                ProfileLayoutIdentityAlignment.Right => HorizontalAlignment.Right,
+                _ => HorizontalAlignment.Left,
+            };
+        }
+        var panel = new Border
+        {
+            Child = content, Padding = new Thickness(presentation?.Padding ?? 12),
             VerticalAlignment = VerticalAlignment.Center,
             Background = ThemeRuntime.Current.Brush(paper ? "transparent" : "canvas"),
             BorderBrush = ThemeRuntime.Current.Brush("borderSubtle"),
-            BorderThickness = paper ? new Thickness(0) : new Thickness(0, 0, 0, 1),
+            BorderThickness = presentation?.BorderWidth is { } borderWidth ? new Thickness(borderWidth)
+                : paper ? new Thickness(0) : new Thickness(0, 0, 0, 1),
+            CornerRadius = new CornerRadius(presentation?.Radius ?? 0),
         };
+        if (presentation is { } authored && (authored.Background is not null || authored.Border is not null))
+            ThemeRuntime.Current.TrackThemeElement(panel, element =>
+            {
+                var theme = ThemeRuntime.Current;
+                if (authored.Background is { } background) element.Background = theme.ScopedBrush(element, background);
+                if (authored.Border is { } border) element.BorderBrush = theme.ScopedBrush(element, border);
+            });
+        return panel;
     }
 }
 
@@ -344,6 +463,7 @@ public sealed class ProfileHeaderView : Grid, IDisposable
         var identityAppearanceChanged = previousState?.Frame != state.Frame
             || previousState?.Appearance != state.Appearance;
         var figureChanged = !ReferenceEquals(previousState?.FigureView, state.FigureView);
+        var figureGeometryChanged = previousState?.FigurePresentation != state.FigurePresentation;
         var layoutChanged = previousState is null || previousState.Layout != state.Layout
             || previousState.IndependentModules != state.IndependentModules
             || previousState.FocusedBanner != state.FocusedBanner || previousState.Paper != state.Paper;
@@ -364,10 +484,12 @@ public sealed class ProfileHeaderView : Grid, IDisposable
         _state = state;
         if (previousState?.BannerArtwork != state.BannerArtwork) ComposeBanner(state.BannerArtwork);
         _artwork?.SetBannerContext(state.BannerAuthority, state.Context?.ProfileId, state.BannerVideoPath, state.BannerPrimaryMediaId, state.Appearance);
+        _bannerPoster.Aperture = state.FocusedBanner ? null : state.BannerAperture;
+        _bannerVideo.Aperture = state.FocusedBanner ? null : state.BannerAperture;
         _bannerPoster.Source = state.BannerPoster;
         UpdateBannerMediaEffect();
         PresentationEffects.RefreshTree(_bannerRegion);
-        if (layoutChanged || figureChanged)
+        if (layoutChanged || figureChanged || figureGeometryChanged)
         {
             _identityLayoutBucket = -1;
         }
@@ -378,6 +500,7 @@ public sealed class ProfileHeaderView : Grid, IDisposable
             || identityAppearanceChanged
             || layoutChanged
             || figureChanged
+            || figureGeometryChanged
             || IdentityLayoutBucket(width) != _identityLayoutBucket);
     }
 
@@ -422,6 +545,8 @@ public sealed class ProfileHeaderView : Grid, IDisposable
 
         if (_state?.FigureView is ProfileFigureView figure) figure.SetActive(false);
         _state = null;
+        _bannerPoster.Aperture = null;
+        _bannerVideo.Aperture = null;
         UpdateBannerMediaEffect();
         ComposeBanner(null);
         _figureRegion.Content = null;
@@ -462,7 +587,7 @@ public sealed class ProfileHeaderView : Grid, IDisposable
         _tagOverlay.MaxWidth = CanOverlayFigure(layout, showBanner, state.FigureView is not null, width)
             ? Math.Max(0, width * 0.5 - pagePadding * 2)
             : Math.Max(0, width - pagePadding * 2);
-        _tagOverlay.Content = state.FocusedBanner ? null : TagCapsules.Create(state.Tags ?? [], width < 600 ? 2 : 4);
+        _tagOverlay.Content = state.FocusedBanner ? null : TagCapsules.Create(state.Tags ?? [], width < 600 ? 2 : 4, state.TagStyle);
         var wideSplit = !state.IndependentModules && showBanner && layout.BannerMode == ProfileLayoutBannerMode.Split && width >= 960;
         var splitBannerOnLeft = layout.Id != "split-right";
 
@@ -564,6 +689,12 @@ public sealed class ProfileHeaderView : Grid, IDisposable
             _identityHost.Visibility = Visibility.Visible;
             RowDefinitions[0].Height = GridLength.Auto;
             if (rebuildIdentity) UpdateIdentity(width);
+            if (!state.IndependentModules && state.FigureView is not null && state.FigurePresentation is { Width: not null } figurePlan)
+            {
+                var available = wideSplit ? width * 0.5 : width;
+                _figureRegion.MaxWidth = figurePlan.FitWidth(available, UI.PagePadding(available),
+                    available >= 960 || CanOverlayFigure(layout, showBanner, true, width));
+            }
         }
         ApplyBannerTransform();
         UpdateBannerState();
@@ -663,11 +794,13 @@ public sealed class ProfileHeaderView : Grid, IDisposable
         {
             var figureWidth = Math.Min(Math.Max(1, identityWidth - 2 * UI.PagePadding(identityWidth)),
                 Math.Clamp(identityWidth * 0.3, 240, Math.Clamp(state.FigureSize, 240, 300)));
-            _figureRegion.Height = figureWidth + (identityWidth < 760 ? 24 : 48);
+            if (state.FigurePresentation is { Width: not null } figurePlan)
+                figureWidth = figurePlan.FitWidth(identityWidth, UI.PagePadding(identityWidth), identityWidth >= 960);
+            _figureRegion.Height = state.FigurePresentation?.Height ?? figureWidth + (identityWidth < 760 ? 24 : 48);
             // A native child has no intrinsic XAML size. Auto width lets its retained scene or
             // Thumbnail become the next measure input, feeding header reflow back into itself.
-            _figureRegion.Width = figureWidth;
-            _figureRegion.MaxWidth = 360;
+            _figureRegion.Width = state.FigurePresentation?.Width ?? figureWidth;
+            _figureRegion.MaxWidth = state.FigurePresentation?.Width is not null ? figureWidth : 360;
             _figureRegion.HorizontalAlignment = HorizontalAlignment.Center;
             _figureRegion.Margin = new Thickness(0);
             var bannerFigureOverlay = CanOverlayFigure(layout, hasBanner, true, width);

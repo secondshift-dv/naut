@@ -4,6 +4,7 @@ Version-specific changes, update instructions, and compatibility notes for Naut.
 
 ## Version history
 
+- [v0.0.47](v0.0.47.md)
 - [v0.0.46](v0.0.46.md)
 - [v0.0.45](v0.0.45.md)
 - [v0.0.44](v0.0.44.md)

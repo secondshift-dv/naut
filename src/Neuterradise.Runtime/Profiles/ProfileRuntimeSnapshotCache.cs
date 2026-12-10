@@ -257,13 +257,17 @@ public sealed class ProfileRuntimeSnapshotCache : IAsyncDisposable
 
     private void Touch(Guid profileId)
     {
-        if (_nodes.Remove(profileId, out var existing))
+        if (_nodes.TryGetValue(profileId, out var existing))
         {
-            _lru.Remove(existing);
+            if (!ReferenceEquals(_lru.First, existing))
+            {
+                _lru.Remove(existing);
+                _lru.AddFirst(existing);
+            }
+            return;
         }
 
-        var node = _lru.AddFirst(profileId);
-        _nodes[profileId] = node;
+        _nodes[profileId] = _lru.AddFirst(profileId);
     }
 
     private void Trim()

@@ -2,11 +2,12 @@ using System.Collections.Specialized;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Windows.Foundation;
+using Neuterradise.App.Presentation;
 
 namespace Neuterradise.App.Ui;
 
 /// <summary>Shortest-column packing with column-ordered viewport realization.</summary>
-public sealed class MasonryLayout(double minimumWidth, double maximumWidth, int maximumColumns, double spacing,
+public sealed class MasonryLayout(GalleryLayoutPlan plan,
     Func<int, double> aspectAt, double footerHeight = 0) : VirtualizingLayout
 {
     private sealed class State
@@ -16,6 +17,7 @@ public sealed class MasonryLayout(double minimumWidth, double maximumWidth, int 
         public List<int>[] Columns = [];
         public Size Extent;
         public List<(UIElement Element, Rect Bounds)> Realized = [];
+        public List<int> Visible = [];
     }
 
     protected override void OnItemsChangedCore(VirtualizingLayoutContext context, object source, NotifyCollectionChangedEventArgs args)
@@ -26,14 +28,14 @@ public sealed class MasonryLayout(double minimumWidth, double maximumWidth, int 
 
     protected override Size MeasureOverride(VirtualizingLayoutContext context, Size availableSize)
     {
-        var width = double.IsFinite(availableSize.Width) ? Math.Max(1, availableSize.Width) : minimumWidth;
+        var width = double.IsFinite(availableSize.Width) ? Math.Max(1, availableSize.Width) : plan.ItemMinWidth;
+        var spacing = plan.Spacing;
         var state = context.LayoutState as State ?? new State();
         context.LayoutState = state;
         if (state.Width != width || state.Bounds.Length != context.ItemCount)
         {
-            var capacity = Math.Clamp((int)((width + spacing) / (minimumWidth + spacing)), 1, Math.Max(1, maximumColumns));
+            var (capacity, itemWidth) = plan.GridGeometry(width, context.ItemCount);
             var columns = Math.Min(capacity, Math.Max(1, context.ItemCount));
-            var itemWidth = Math.Min(maximumWidth, Math.Max(1, (width - spacing * (columns - 1)) / columns));
             var inset = Math.Max(0, (width - (columns * itemWidth + (columns - 1) * spacing)) / 2);
             var heights = new double[columns];
             state.Width = width;
@@ -41,7 +43,9 @@ public sealed class MasonryLayout(double minimumWidth, double maximumWidth, int 
             state.Columns = Enumerable.Range(0, columns).Select(_ => new List<int>()).ToArray();
             for (var index = 0; index < context.ItemCount; index++)
             {
-                var column = Array.IndexOf(heights, heights.Min());
+                var column = 0;
+                for (var candidate = 1; candidate < heights.Length; candidate++)
+                    if (heights[candidate] < heights[column]) column = candidate;
                 var height = itemWidth / Math.Max(0.3, aspectAt(index)) + footerHeight;
                 state.Bounds[index] = new Rect(inset + column * (itemWidth + spacing), heights[column], itemWidth, height);
                 state.Columns[column].Add(index);
@@ -52,7 +56,8 @@ public sealed class MasonryLayout(double minimumWidth, double maximumWidth, int 
 
         state.Realized.Clear();
         var window = context.RealizationRect;
-        var visible = new List<int>();
+        var visible = state.Visible;
+        visible.Clear();
         foreach (var column in state.Columns)
         {
             var low = 0;

@@ -54,7 +54,16 @@ public sealed record MaterialSpec(
 public sealed record InspectorPhonePlan(string? BrandArtwork, string Bezel, string Rim);
 
 public sealed record ThemePlan(ThemeDefinition Theme, MaterialSpec Material, string? ArtworkPath = null, string? ArtworkIdentity = null,
-    string? ImportDropzoneArtwork = null, InspectorPhonePlan? InspectorPhone = null);
+    string? ImportDropzoneArtwork = null, InspectorPhonePlan? InspectorPhone = null)
+{
+    public InspectorPresentationPlan? Inspector { get; init; }
+}
+
+public sealed record InspectorPresentationPlan(double PreviewFraction, double PreviewMin, double PreviewMax,
+    string? Background, string? Border, string? PreviewFill, string? PreviewBorder, double? PreviewRadius)
+{
+    public double PreviewHeight(double availableHeight) => Math.Clamp(availableHeight * PreviewFraction, PreviewMin, PreviewMax);
+}
 
 public sealed record TypeStyle(string FontRole, double Size, int Weight, double LineHeight, string ColorRole, bool Trim, bool Wrap);
 
@@ -130,6 +139,9 @@ public sealed record HomeRailPlan(string Id, bool Visible, string Style, int Max
     public double CoverScale { get; init; } = 1;
     public string Motion { get; init; } = "static";
     public double ReelSpeed { get; init; } = 24;
+    public MediaAperturePlan? Aperture { get; init; }
+    public IReadOnlyDictionary<string, ComponentVisualStyle>? Visuals { get; init; }
+    public double? Gap { get; init; }
 
     public bool CanReel(int count, double itemWidth, double gap, double viewport) =>
         Motion == "reel" && count > 1 && double.IsFinite(viewport) && viewport > 0
@@ -207,6 +219,8 @@ public sealed record SpotlightPlan(
     double ScrimStrength, ArtworkPlan? Artwork = null, string IdentityPlacement = "legacy", SurfaceNode? Surface = null)
 {
     public MarqueePlan Marquee { get; init; } = new();
+    public IReadOnlyDictionary<string, ComponentVisualStyle>? Visuals { get; init; }
+    public MediaAperturePlan? Aperture { get; init; }
 
     public SpotlightGeometry GeometryFor(double width, string homePlacement) => IdentityPlacement switch
     {
@@ -248,6 +262,8 @@ public static class CollectionPrimitives
     };
 }
 
+public sealed record GalleryResponsivePlan(double ReferenceWidth, double NarrowWidth, int NarrowMaxColumns);
+
 public sealed record GalleryLayoutPlan(
     string Primitive,
     double ItemMinWidth,
@@ -257,7 +273,31 @@ public sealed record GalleryLayoutPlan(
     double RowHeight,
     int MaxColumns,
     string Toolbar = "standard",
-    IReadOnlyList<double>? HeightPattern = null, GalleryScenePlan? Scene = null);
+    IReadOnlyList<double>? HeightPattern = null, GalleryScenePlan? Scene = null)
+{
+    public GalleryResponsivePlan? Responsive { get; init; }
+    public IReadOnlyDictionary<string, DropdownPresentationPlan>? Dropdowns { get; init; }
+    public PagerPresentationPlan? Pager { get; init; }
+
+    // A stable desktop envelope prevents a column-count transition from enlarging Cards.
+    public (int Columns, double Width) GridGeometry(double availableWidth, int itemCount)
+    {
+        var referenceWidth = Responsive?.ReferenceWidth ?? 1200;
+        var maximumColumns = Math.Max(1, MaxColumns);
+        var preferred = Math.Min(ItemMaxWidth, Math.Max(120, ItemMinWidth));
+        var referenceColumns = Math.Clamp((int)Math.Floor((referenceWidth + Spacing) / (preferred + Spacing)), 1, maximumColumns);
+        var normalWidth = Math.Min(ItemMaxWidth, (referenceWidth - (referenceColumns - 1) * Spacing) / referenceColumns);
+        var width = Math.Min(Math.Max(1, availableWidth), normalWidth);
+        var columns = Math.Clamp((int)Math.Floor((availableWidth + Spacing) / (width + Spacing)), 1, maximumColumns);
+        if (Responsive is { } responsive && availableWidth < responsive.NarrowWidth)
+            columns = Math.Min(columns, responsive.NarrowMaxColumns);
+        if (Scene is { FixedSlot: true, CompactColumns: > 0 } scene && columns < maximumColumns)
+            columns = Math.Min(columns, scene.CompactColumns);
+        if (Scene?.FixedSlot != true && HeightPattern is null)
+            columns = Math.Min(columns, Math.Max(1, itemCount));
+        return (columns, width);
+    }
+}
 
 public sealed record GalleryScenePlan(BackdropPlan? Background, BackdropPlan? Foreground,
     string? ItemOverlay, double ItemInset, string CardSizing,
@@ -321,9 +361,81 @@ public sealed record ProfileLayoutPlan(ProfileLayoutDefinition Layout, SurfaceNo
     ProfilePaperPlan? Paper = null)
 {
     public IReadOnlyDictionary<string, ComponentVisualStyle>? Visuals { get; init; }
+    public FigurePresentationPlan? Figure { get; init; }
+    public IdentityPresentationPlan? Identity { get; init; }
+    public MediaAperturePlan? BannerAperture { get; init; }
+    public ProfileToolsPresentationPlan? Tools { get; init; }
 }
 
-public sealed record FramePlan(CoverFrameDefinition Frame, string? OverlayAssetPath, double? CoverInsetFraction = null, string? OverlayAssetIdentity = null);
+public sealed record IdentityPresentationPlan(string Order, string Preferences, double? Spacing, double? Padding,
+    string? Background, string? Border, double? BorderWidth, double? Radius);
+
+public sealed record FigurePresentationPlan(double? Width, double? Height, bool ShowControls, bool ShowReset)
+{
+    public double FitWidth(double availableWidth, double padding, bool sharesRow)
+    {
+        var limit = sharesRow ? availableWidth / 2 - 2 * padding - 16 : availableWidth - 2 * padding;
+        return Math.Max(1, Math.Min(Width ?? limit, limit));
+    }
+}
+
+public sealed record MediaAperturePlan(string Shape, double Radius, double Inset)
+{
+    public string? MaskPath { get; init; }
+    public string? MaskIdentity { get; init; }
+    public bool HasMask { get; init; }
+    public static IReadOnlyCollection<string> Shapes { get; } =
+        Array.AsReadOnly(new[] { "rect", "rounded", "circle", "ellipse", "diamond", "hexagon", "flower" });
+
+    public SkiaSharp.SKRect ContentBounds(SkiaSharp.SKRect bounds)
+    {
+        var inset = (float)(Math.Min(bounds.Width, bounds.Height) * Inset);
+        bounds.Inflate(-inset, -inset);
+        return bounds;
+    }
+
+    public SkiaSharp.SKPath CreatePath(SkiaSharp.SKRect bounds)
+    {
+        var path = new SkiaSharp.SKPath();
+        bounds = ContentBounds(bounds);
+        switch (Shape)
+        {
+            case "rounded":
+                var radius = (float)Math.Min(Radius, Math.Min(bounds.Width, bounds.Height) / 2);
+                path.AddRoundRect(bounds, radius, radius);
+                break;
+            case "circle":
+                path.AddCircle(bounds.MidX, bounds.MidY, Math.Min(bounds.Width, bounds.Height) / 2);
+                break;
+            case "ellipse":
+                path.AddOval(bounds);
+                break;
+            case "diamond":
+            case "hexagon":
+            case "flower":
+                var count = Shape == "diamond" ? 4 : Shape == "hexagon" ? 6 : 48;
+                for (var i = 0; i < count; i++)
+                {
+                    var angle = -Math.PI / 2 + 2 * Math.PI * i / count;
+                    var factor = Shape == "flower" ? 0.84 + 0.16 * Math.Cos(6 * (angle + Math.PI / 2)) : 1;
+                    var x = bounds.MidX + (float)(Math.Cos(angle) * bounds.Width / 2 * factor);
+                    var y = bounds.MidY + (float)(Math.Sin(angle) * bounds.Height / 2 * factor);
+                    if (i == 0) path.MoveTo(x, y); else path.LineTo(x, y);
+                }
+                path.Close();
+                break;
+            default:
+                path.AddRect(bounds);
+                break;
+        }
+        return path;
+    }
+}
+
+public sealed record FramePlan(CoverFrameDefinition Frame, string? OverlayAssetPath, double? CoverInsetFraction = null, string? OverlayAssetIdentity = null)
+{
+    public MediaAperturePlan? Aperture { get; init; }
+}
 
 public sealed record MediaCollectionPlan(string Layout, int MaxColumns, double RowSpacing, double ColumnSpacing,
     string? Justification = null);
@@ -372,7 +484,10 @@ public sealed record TextNode(NodeLayout Layout, string? Slot, string? TextKey, 
     public double OutlineWidth { get; init; } = 1;
 }
 
-public sealed record ImageNode(NodeLayout Layout, string Slot, string Stretch, string? CornerRadius, string Shape, bool Ambient, string Fallback = "identity") : CompositionNode(Layout);
+public sealed record ImageNode(NodeLayout Layout, string Slot, string Stretch, string? CornerRadius, string Shape, bool Ambient, string Fallback = "identity") : CompositionNode(Layout)
+{
+    public MediaAperturePlan? Aperture { get; init; }
+}
 
 public sealed record FrameNode(NodeLayout Layout, double Size) : CompositionNode(Layout);
 

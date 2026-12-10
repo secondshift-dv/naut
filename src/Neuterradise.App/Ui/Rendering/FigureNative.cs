@@ -13,6 +13,7 @@ internal static class FigureNative
     internal const uint LeftDown = 0x0201;
     internal const uint LeftUp = 0x0202;
     internal const uint LeftDoubleClick = 0x0203;
+    internal const uint ContextMenu = 0x007B;
     internal const uint MouseMove = 0x0200;
     internal const uint CaptureChanged = 0x0215;
     internal const uint CancelMode = 0x001F;

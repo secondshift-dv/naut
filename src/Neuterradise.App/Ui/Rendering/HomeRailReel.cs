@@ -155,7 +155,7 @@ internal sealed class HomeRailReel : Grid
     private Slot CreateSlot()
     {
         var tile = new HomeProfileTile("cover-only", _width, _width,
-            id => { if (!_dragging && !_suppressClick) _navigate(id); });
+            id => { if (!_dragging && !_suppressClick) _navigate(id); }, _plan);
         tile.PointerEntered += (_, _) => Warm(tile.ProfileId);
         tile.GotFocus += (_, _) => Warm(tile.ProfileId);
         var slot = new Slot(tile);

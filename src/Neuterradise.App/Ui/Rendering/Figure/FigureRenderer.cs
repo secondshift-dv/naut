@@ -29,6 +29,10 @@ public sealed class FigureRenderer : IDisposable
     private readonly IntPtr[] _materialSamplers = new IntPtr[5];
     private readonly IntPtr[] _emptyMaterialBindings = new IntPtr[7];
     private readonly float[] _blendFactor = [1, 1, 1, 1];
+    private readonly IntPtr[] _singleBinding = new IntPtr[1];
+    private readonly IntPtr[] _studioViews = new IntPtr[2];
+    private readonly uint[] _vertexStrides = [48];
+    private readonly uint[] _vertexOffsets = [0];
     private Vector3 _stageAccent = new(0.27f, 0.36f, 0.70f);
 
     public FigureRenderer(IntPtr device, IntPtr context)
@@ -83,12 +87,13 @@ public sealed class FigureRenderer : IDisposable
         {
             foreach (var mesh in scene.Meshes)
             {
-                var gpuMesh = new GpuMesh(mesh.Descriptor);
+                var gpuMesh = new GpuMesh(mesh.Descriptor, candidate.Meshes.Count);
                 gpuMesh.Center = MeshCenter(mesh.Vertices);
                 candidate.Meshes.Add(gpuMesh);
                 gpuMesh.Vertices = CreateBuffer(mesh.Vertices, 1, immutable: true);
                 gpuMesh.Indices = CreateBuffer(mesh.Indices, 2, immutable: true);
             }
+            candidate.PrepareDrawOrder();
             foreach (var texture in scene.Textures)
             {
                 var gpuTexture = new GpuTexture();
@@ -167,7 +172,8 @@ public sealed class FigureRenderer : IDisposable
         var viewProjection = Matrix4x4.CreateLookAt(eye, center, up)
             * Matrix4x4.CreatePerspectiveFieldOfView(fov, aspect, Math.Max(0.001f, distance - radius * 1.6f), distance + radius * 3);
         var viewport = new FigureD3D.Viewport { Width = width, Height = height, MaximumDepth = 1 };
-        FigureNative.Method<FigureD3D.SetTargets>(_context, 33)(_context, 1, [renderTarget], _depthView);
+        _singleBinding[0] = renderTarget;
+        FigureNative.Method<FigureD3D.SetTargets>(_context, 33)(_context, 1, _singleBinding, _depthView);
         try
         {
             FigureNative.Method<FigureD3D.ClearDepth>(_context, FigureD3D.ClearDepthStencilViewSlot)(_context, _depthView, 1, 1, 0);
@@ -176,20 +182,21 @@ public sealed class FigureRenderer : IDisposable
             FigureNative.Method<FigureD3D.SetTopology>(_context, 24)(_context, 4);
             FigureNative.Method<FigureD3D.SetShader>(_context, 11)(_context, _vertexShader, IntPtr.Zero, 0);
             FigureNative.Method<FigureD3D.SetShader>(_context, 9)(_context, _pixelShader, IntPtr.Zero, 0);
-            FigureNative.Method<FigureD3D.SetArray>(_context, 7)(_context, 0, 1, [_constants]);
-            FigureNative.Method<FigureD3D.SetArray>(_context, 16)(_context, 0, 1, [_constants]);
+            _singleBinding[0] = _constants;
+            FigureNative.Method<FigureD3D.SetArray>(_context, 7)(_context, 0, 1, _singleBinding);
+            FigureNative.Method<FigureD3D.SetArray>(_context, 16)(_context, 0, 1, _singleBinding);
             DrawStage(viewProjection, eye, stageRadius, reduced);
             if (_studioRadiance is { } studioRadiance && _studioDiffuse is { } studioDiffuse)
             {
-                FigureNative.Method<FigureD3D.SetArray>(_context, 8)(_context, 5, 2, [studioRadiance.View, studioDiffuse.View]);
-                FigureNative.Method<FigureD3D.SetArray>(_context, 10)(_context, 5, 1, [studioRadiance.Sampler]);
+                _studioViews[0] = studioRadiance.View;
+                _studioViews[1] = studioDiffuse.View;
+                _singleBinding[0] = studioRadiance.Sampler;
+                FigureNative.Method<FigureD3D.SetArray>(_context, 8)(_context, 5, 2, _studioViews);
+                FigureNative.Method<FigureD3D.SetArray>(_context, 10)(_context, 5, 1, _singleBinding);
             }
-            var opaque = scene.Meshes.Where(mesh => scene.Header.Materials[mesh.Material].AlphaMode != "BLEND");
-            var transparent = scene.Meshes.Where(mesh => scene.Header.Materials[mesh.Material].AlphaMode == "BLEND")
-                .OrderByDescending(mesh => Vector3.DistanceSquared(eye, Vector3.Transform(mesh.Center, world)));
             var normalMatrix = NormalMatrix(world);
             var textureIds = _materialTextureIds;
-            foreach (var mesh in opaque.Concat(transparent))
+            foreach (var mesh in scene.DrawOrder(eye, world))
             {
                 var material = scene.Header.Materials[mesh.Material];
                 var blend = material.AlphaMode == "BLEND";
@@ -224,7 +231,7 @@ public sealed class FigureRenderer : IDisposable
                     Policy = new(reduced ? 1 : 0, HasStudioEnvironment ? 1 : 0, 0, 0),
                 };
                 UpdateConstants(constants);
-                FigureNative.Method<FigureD3D.SetVertexBuffers>(_context, 18)(_context, 0, 1, [mesh.Vertices], [48], [0]);
+                BindVertexBuffer(mesh.Vertices);
                 FigureNative.Method<FigureD3D.SetIndexBuffer>(_context, 19)(_context, mesh.Indices, 42, 0);
                 FigureNative.Method<FigureD3D.DrawIndexed>(_context, 12)(_context, (uint)mesh.IndexCount, 0, 0);
                 DrawCount++;
@@ -236,7 +243,7 @@ public sealed class FigureRenderer : IDisposable
             FigureNative.Method<FigureD3D.SetTargets>(_context, 33)(_context, 0, [], IntPtr.Zero);
             FigureNative.Method<FigureD3D.SetArray>(_context, 8)(_context, 0, 7, _emptyMaterialBindings);
             FigureNative.Method<FigureD3D.SetArray>(_context, 10)(_context, 0, 6, _emptyMaterialBindings);
-            FigureNative.Method<FigureD3D.SetVertexBuffers>(_context, 18)(_context, 0, 1, [IntPtr.Zero], [48], [0]);
+            BindVertexBuffer(IntPtr.Zero);
             FigureNative.Method<FigureD3D.SetIndexBuffer>(_context, 19)(_context, IntPtr.Zero, 42, 0);
         }
         if (_colorTexture != IntPtr.Zero)
@@ -349,7 +356,7 @@ public sealed class FigureRenderer : IDisposable
         {
             var world = Matrix4x4.CreateScale(horizontalScale, 1, horizontalScale);
             FigureNative.Method<FigureD3D.SetDepth>(_context, 36)(_context, blend ? _blendDepth : _opaqueDepth, 0);
-            FigureNative.Method<FigureD3D.SetBlend>(_context, 35)(_context, blend ? _alphaBlend : IntPtr.Zero, [1, 1, 1, 1], uint.MaxValue);
+            FigureNative.Method<FigureD3D.SetBlend>(_context, 35)(_context, blend ? _alphaBlend : IntPtr.Zero, _blendFactor, uint.MaxValue);
             UpdateConstants(new ShaderConstants
             {
                 World = world, NormalMatrix = NormalMatrix(world), ViewProjection = viewProjection,
@@ -357,11 +364,17 @@ public sealed class FigureRenderer : IDisposable
                 Extra = new(0, blend ? 2 : 0, 0, 1), Eye = new(eye, stageKind),
                 Policy = new(reduced ? 1 : 0, 0, 0, 0),
             });
-            FigureNative.Method<FigureD3D.SetVertexBuffers>(_context, 18)(_context, 0, 1, [mesh.Vertices], [48], [0]);
+            BindVertexBuffer(mesh.Vertices);
             FigureNative.Method<FigureD3D.SetIndexBuffer>(_context, 19)(_context, mesh.Indices, 42, 0);
             FigureNative.Method<FigureD3D.DrawIndexed>(_context, 12)(_context, (uint)mesh.IndexCount, 0, 0);
             DrawCount++;
         }
+    }
+
+    private void BindVertexBuffer(IntPtr buffer)
+    {
+        _singleBinding[0] = buffer;
+        FigureNative.Method<FigureD3D.SetVertexBuffers>(_context, 18)(_context, 0, 1, _singleBinding, _vertexStrides, _vertexOffsets);
     }
 
     private static Matrix4x4 NormalMatrix(Matrix4x4 world)
@@ -582,11 +595,12 @@ public sealed class FigureRenderer : IDisposable
         FigureNative.Release(ref _context); FigureNative.Release(ref _device);
     }
 
-    private sealed class GpuMesh(ModelRenderMesh descriptor) : IDisposable
+    private sealed class GpuMesh(ModelRenderMesh descriptor, int originalOrder = 0) : IDisposable
     {
         public IntPtr Vertices, Indices;
         public int IndexCount => descriptor.Indices;
         public int Material => descriptor.Material;
+        public int OriginalOrder => originalOrder;
         public Vector3 Center { get; set; }
         public void Dispose() { FigureNative.Release(ref Vertices); FigureNative.Release(ref Indices); }
     }
@@ -601,6 +615,47 @@ public sealed class FigureRenderer : IDisposable
         public long Bytes => bytes;
         public List<GpuMesh> Meshes { get; } = [];
         public Dictionary<int, GpuTexture> Textures { get; } = [];
+        private GpuMesh[] _drawOrder = [];
+        private TransparentSortKey[] _transparentKeys = [];
+        private int _opaqueCount;
+
+        public void PrepareDrawOrder()
+        {
+            _opaqueCount = Meshes.Count(mesh => Header.Materials[mesh.Material].AlphaMode != "BLEND");
+            _drawOrder = new GpuMesh[Meshes.Count];
+            var opaque = 0;
+            var transparent = _opaqueCount;
+            foreach (var mesh in Meshes)
+                _drawOrder[Header.Materials[mesh.Material].AlphaMode == "BLEND" ? transparent++ : opaque++] = mesh;
+            var transparentCount = Meshes.Count - _opaqueCount;
+            if (transparentCount > 1) _transparentKeys = new TransparentSortKey[transparentCount];
+        }
+
+        public GpuMesh[] DrawOrder(Vector3 eye, Matrix4x4 world)
+        {
+            if (_transparentKeys.Length != 0)
+            {
+                var meshes = _drawOrder.AsSpan(_opaqueCount);
+                for (var i = 0; i < meshes.Length; i++)
+                {
+                    var mesh = meshes[i];
+                    _transparentKeys[i] = new(Vector3.DistanceSquared(eye, Vector3.Transform(mesh.Center, world)), mesh.OriginalOrder);
+                }
+                _transparentKeys.AsSpan().Sort(meshes);
+            }
+            return _drawOrder;
+        }
+
+        // Far-to-near blending keeps the original mesh order when distances compare equal.
+        private readonly record struct TransparentSortKey(float Distance, int OriginalOrder) : IComparable<TransparentSortKey>
+        {
+            public int CompareTo(TransparentSortKey other)
+            {
+                var distance = other.Distance.CompareTo(Distance);
+                return distance != 0 ? distance : OriginalOrder.CompareTo(other.OriginalOrder);
+            }
+        }
+
         public void Dispose() { foreach (var mesh in Meshes) mesh.Dispose(); foreach (var texture in Textures.Values) texture.Dispose(); }
     }
 

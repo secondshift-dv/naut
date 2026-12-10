@@ -313,6 +313,8 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         SurfaceComposer.Detach(_identityHost);
 
         var art = new Grid();
+        _heroImage.Aperture = _spotlight.Aperture;
+        _heroVideo.Aperture = _spotlight.Aperture;
         _heroImage.HorizontalAlignment = HorizontalAlignment.Stretch;
         _heroImage.VerticalAlignment = VerticalAlignment.Stretch;
         _heroVideo.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -505,9 +507,9 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
             _hero.Height = double.NaN;
             _heroArtworkHost.Visibility = _vm.CurrentSpotlight is null ? Visibility.Collapsed : Visibility.Visible;
             if (_spotlight.Composition == "marquee") return;
-            if (_heroName is not null) _heroName.Foreground = ThemeRuntime.Current.Brush("textPrimary");
-            if (_heroMeta is not null) _heroMeta.Foreground = ThemeRuntime.Current.Brush("textSecondary");
-            if (_heroOverview is not null) _heroOverview.Foreground = ThemeRuntime.Current.Brush("textSecondary");
+            ApplySpotlightText(_heroName, "name", "section-title", "textPrimary");
+            ApplySpotlightText(_heroMeta, "metadata", "metadata", "textSecondary");
+            ApplySpotlightText(_heroOverview, "overview", "body", "textSecondary");
             return;
         }
         if (_heroFooterPanel is null) return;
@@ -628,18 +630,18 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         _heroFooterPanel.HorizontalAlignment = HorizontalAlignment.Stretch;
         if (_heroName is not null)
         {
-            _heroName.FontSize = compact ? 20 : Math.Clamp(
+            var size = compact ? 20 : Math.Clamp(
                 ThemeRuntime.Current.TypeStyle("hero").Size * (_spotlight.Composition == "editorial" ? 1.12 : 1),
                 _spotlight.Composition == "editorial" ? 30 : 24,
                 _spotlight.Composition == "editorial" ? 42 : 36);
-            _heroName.Foreground = theme.Brush(separated ? "textPrimary" : "onHeroPrimary");
+            ApplySpotlightText(_heroName, "name", "section-title", separated ? "textPrimary" : "onHeroPrimary",
+                size, compact ? 20 : 64);
         }
-        if (_heroMeta is not null)
-            _heroMeta.Foreground = theme.Brush(separated ? "textSecondary" : "onHeroSecondary");
+        ApplySpotlightText(_heroMeta, "metadata", "metadata", separated ? "textSecondary" : "onHeroSecondary", compactCap: compact ? 14 : 24);
         if (_heroOverview is not null)
         {
             _heroOverview.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-            _heroOverview.Foreground = theme.Brush(separated ? "textSecondary" : "onHeroSecondary");
+            ApplySpotlightText(_heroOverview, "overview", "body", separated ? "textSecondary" : "onHeroSecondary");
         }
         _counter.Foreground = theme.Brush(separated ? "textSecondary" : "onHeroPrimary");
         if (_pagination is Border navigation && navigation.Child is Panel panel)
@@ -849,6 +851,24 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         _heroVideo.Visibility = Visibility.Collapsed;
     }
 
+    private void ApplySpotlightText(TextBlock? block, string component, string role, string fallbackColor,
+        double? fallbackSize = null, double compactCap = 64)
+    {
+        if (block is null) return;
+        var theme = ThemeRuntime.Current;
+        if (_spotlight.Visuals?.GetValueOrDefault(component) is { } style)
+        {
+            var size = style.TextSize ?? fallbackSize;
+            theme.ApplyType(block, role, style.TextColor ?? fallbackColor,
+                size is { } specified ? Math.Min(specified, compactCap) : null, style.TextWeight, style.FontRole);
+        }
+        else
+        {
+            if (fallbackSize is { } size) block.FontSize = size;
+            block.Foreground = theme.Brush(fallbackColor);
+        }
+    }
+
     private FrameworkElement Identity(HomeSpotlightViewModel spotlight)
     {
         Services.ProfileSnapshots.Warm(spotlight.ProfileId);
@@ -923,10 +943,11 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
 
     private FrameworkElement Marquee(string? name, string? info, Action open) =>
         BuildMarquee(_spotlight.Marquee, name, info, _vm.HasMultipleSpotlightCandidates, open,
-            () => _vm.PreviousSpotlightCommand.Execute(null), () => _vm.NextSpotlightCommand.Execute(null));
+            () => _vm.PreviousSpotlightCommand.Execute(null), () => _vm.NextSpotlightCommand.Execute(null), _spotlight.Visuals);
 
     internal static FrameworkElement BuildMarquee(MarqueePlan plan, string? name, string? info,
-        bool canNavigate, Action? open = null, Action? previous = null, Action? next = null)
+        bool canNavigate, Action? open = null, Action? previous = null, Action? next = null,
+        IReadOnlyDictionary<string, ComponentVisualStyle>? visuals = null)
     {
         var theme = ThemeRuntime.Current;
         var color = plan.TextColor;
@@ -949,11 +970,20 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         }
 
         var label = UI.Text(name ?? UI.T("Home.Empty.Title", "Your collection"), "control", color, 1);
+        var nameStyle = visuals?.GetValueOrDefault("name");
+        var metaStyle = visuals?.GetValueOrDefault("metadata");
         label.FontWeight = new Windows.UI.Text.FontWeight(700);
+        if (nameStyle is not null)
+            theme.ApplyType(label, "control", nameStyle.TextColor ?? color, nameStyle.TextSize, nameStyle.TextWeight ?? 700, nameStyle.FontRole);
         label.Tip(label.Text);
         var identity = UI.V(0, label);
         if (plan.ShowMetadata && !string.IsNullOrWhiteSpace(info))
-            identity.Children.Add(UI.Text(info, "micro", color, 1));
+        {
+            var text = UI.Text(info, "micro", color, 1);
+            if (metaStyle is not null)
+                theme.ApplyType(text, "micro", metaStyle.TextColor ?? color, metaStyle.TextSize, metaStyle.TextWeight, metaStyle.FontRole);
+            identity.Children.Add(text);
+        }
 
         var action = new Button
         {
@@ -984,6 +1014,8 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         panel.SizeChanged += (_, args) =>
         {
             var scale = plan.FitScale(args.NewSize.Width, args.NewSize.Height);
+            if (visuals is not null)
+                scale = Math.Min(scale, Math.Clamp(args.NewSize.Height / (Math.Max(24, (labelSize + (metadata is null ? 0 : metadataSize)) * 1.25)), .25, 1));
             left.Width = left.Height = right.Width = right.Height = action.Height = 24 * scale;
             foreach (var button in new[] { left, right })
                 if (button.Content is IconView icon) icon.Width = icon.Height = 14 * scale;
@@ -992,8 +1024,15 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
             action.Padding = new Thickness(5 * scale, 0, 5 * scale, 0);
             panel.ColumnSpacing = plan.Spacing * scale;
             panel.Padding = new Thickness(plan.Inset * scale, 0, plan.Inset * scale, 0);
-            label.FontSize = labelSize * scale;
-            if (metadata is not null) metadata.FontSize = metadataSize * scale;
+            if (nameStyle is not null)
+                theme.ApplyType(label, "control", nameStyle.TextColor ?? color, labelSize * scale, nameStyle.TextWeight ?? 700, nameStyle.FontRole);
+            else label.FontSize = labelSize * scale;
+            if (metadata is not null)
+            {
+                if (metaStyle is not null)
+                    theme.ApplyType(metadata, "micro", metaStyle.TextColor ?? color, metadataSize * scale, metaStyle.TextWeight, metaStyle.FontRole);
+                else metadata.FontSize = metadataSize * scale;
+            }
         };
         panel.IsHitTestVisible = open is not null;
         return panel;
@@ -1124,7 +1163,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         // A video and its thumbnail need one stable framing during the poster-to-motion
         // handoff. Ken Burns applies only to images with no playable Banner clip.
         if (!IsActive || ReducedMotionAuthority.IsReduced
-            || _spotlight.Motion == "still" || _vm.CurrentSpotlight?.HasBannerVideo == true)
+            || _spotlight.Motion == "still" || _spotlight.Aperture is not null || _vm.CurrentSpotlight?.HasBannerVideo == true)
         {
             return;
         }
@@ -1473,7 +1512,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
             }
             if (rail is { Motion: "reel", Id: "favorites" })
             {
-                var gap = 10 * rail.CoverScale;
+                var gap = rail.Gap ?? 10 * rail.CoverScale;
                 if (_favoriteReel?.Matches(selected, selected.Count, rail, size, gap) != true)
                 {
                     RetireReel();
@@ -1485,7 +1524,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
                 if (_favoriteReel!.Parent != _stageFavorites) SurfaceComposer.Detach(_favoriteReel);
                 return _favoriteReel;
             }
-            return ProfileCarousel(Items(), size, size, rail.Style, rail.CoverScale);
+            return ProfileCarousel(Items(), size, size, rail, rail.CoverScale);
         }
         var title = UI.H(8,
             HomeReadability.Heading(titleText),
@@ -1493,7 +1532,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
                 UI.F("Home.Rail.Recent.Count", "{0} Profiles", selected.Count),
                 "micro", 6).Align(vertical: VerticalAlignment.Center));
         var (itemWidth, itemHeight) = ProfileRailGeometry(rail.Style);
-        return UI.V(6, title, ProfileCarousel(Items(), itemWidth, itemHeight, rail.Style))
+        return UI.V(6, title, ProfileCarousel(Items(), itemWidth, itemHeight, rail))
             .Margin(padding, 10, padding, 0);
     }
 
@@ -1507,8 +1546,9 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
 
     private FrameworkElement ProfileCarousel(
         IReadOnlyList<(Guid ProfileId, string DisplayName, string? CoverImagePath, string MediaCountText, bool IsFavorite)> items,
-        double width, double height, string style, double spacingScale = 1)
+        double width, double height, HomeRailPlan rail, double spacingScale = 1)
     {
+        var style = rail.Style;
         var theme = ThemeRuntime.Current;
         var source = new ObservableCollection<object>(items.Select(i => (object)i));
         var factory = new PooledElementFactory(
@@ -1516,7 +1556,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
             (_, _) =>
             {
                 var tile = new HomeProfileTile(style, width, height,
-                    id => Services.Navigation.Navigate(new ProfileRoute(id)));
+                    id => Services.Navigation.Navigate(new ProfileRoute(id)), rail);
                 _profileTiles.RemoveAll(reference => !reference.TryGetTarget(out _));
                 _profileTiles.Add(new WeakReference<HomeProfileTile>(tile));
                 return tile;
@@ -1533,7 +1573,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
                 Services.ProfileSnapshots.Warm(item.Item1);
                 RefreshRailTile(tile);
             }, element => ((HomeProfileTile)element).Clear());
-        var gap = 10 * spacingScale;
+        var gap = rail.Gap ?? 10 * spacingScale;
         var (scroll, repeater) = Repeaters.Virtualized(factory, Repeaters.Stack(true, gap), horizontal: true);
         repeater.ItemsSource = source;
         var hoverInset = Math.Ceiling(height * (style == "cover-only" ? 0.10 : 0.02));

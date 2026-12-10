@@ -490,11 +490,14 @@ public static class VideoFaceClusterer
         double dot = 0;
         double leftNorm = 0;
         double rightNorm = 0;
-        for (var index = 0; index < left.Count; index++)
+        var count = left.Count;
+        for (var index = 0; index < count; index++)
         {
-            dot += left[index] * right[index];
-            leftNorm += left[index] * left[index];
-            rightNorm += right[index] * right[index];
+            var leftValue = left[index];
+            var rightValue = right[index];
+            dot += leftValue * rightValue;
+            leftNorm += leftValue * leftValue;
+            rightNorm += rightValue * rightValue;
         }
 
         if (leftNorm == 0 || rightNorm == 0)

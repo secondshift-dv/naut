@@ -32,6 +32,10 @@ function Test-PrivateContact([string]$Text) {
 }
 
 foreach ($file in $files | Where-Object { $_ } | Sort-Object -Unique) {
+    if ($file -match '(?i)^\.test-vault(?:/|$)') {
+        [void]$issues.Add('Local benchmark workspace must not enter source or publication.')
+        continue
+    }
     # Suppress the relative path as well when the filename contains a private value.
     if ($file -match $accountPath -or $file -match $personalFile -or $file -match $secret -or (Test-PrivateContact $file) -or
         ($file -match $managedFile -and $Matches.profile -notin $neutralProfiles)) {

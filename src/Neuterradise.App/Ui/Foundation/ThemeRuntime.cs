@@ -38,8 +38,9 @@ public sealed class ThemeRuntime
         Tokens.Number("densityControlHeight", 30), 8, "token:surface3", "token:surfaceHover",
         "token:surfacePressed", "token:borderDefault", "token:focus")).For(family);
 
-    public void TrackControlFamily(Control control, string family, bool neutral = true, bool compact = false, ButtonKind kind = ButtonKind.Secondary, ControlSkinPlan? preview = null, bool contrastComboBox = false)
+    public void TrackControlFamily(Control control, string family, bool neutral = true, bool compact = false, ButtonKind kind = ButtonKind.Secondary, ControlSkinPlan? preview = null, bool contrastComboBox = false, Func<DropdownPresentationPlan?>? dropdown = null)
     {
+        var authoredResources = dropdown is null ? null : new Dictionary<string, (bool Present, object? Value)>(StringComparer.Ordinal);
         var originalWidth = control.Width;
         var originalHeight = control.Height;
         var originalIconSize = control is Button { Content: IconView initialIcon } ? initialIcon.Width : double.NaN;
@@ -47,12 +48,21 @@ public sealed class ThemeRuntime
         var originalPadding = control.Padding;
         var originalForeground = control.ReadLocalValue(Control.ForegroundProperty);
         var hadScene = false;
+        var hadDropdown = false;
         var inputPaper = false;
         var paperInputResources = new HashSet<string>(StringComparer.Ordinal);
         TrackControl(control, value =>
         {
+            if (authoredResources is not null)
+            {
+                foreach (var (key, original) in authoredResources)
+                    if (original.Present) value.Resources[key] = original.Value!;
+                    else value.Resources.Remove(key);
+                authoredResources.Clear();
+            }
+            var localDropdown = dropdown?.Invoke();
             var skin = preview?.For(family) ?? ControlFamily(family);
-            var scene = value is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase ? SceneButtonFor(value) : null;
+            var scene = value is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase ? SceneButtonFor(value) : localDropdown?.Style;
             if (scene is not null)
                 skin = skin with { Radius = scene.Radius ?? skin.Radius, BorderWidth = scene.BorderWidth ?? skin.BorderWidth,
                     HorizontalPadding = scene.HorizontalPadding ?? skin.HorizontalPadding, VerticalPadding = scene.VerticalPadding ?? skin.VerticalPadding };
@@ -236,7 +246,63 @@ public sealed class ThemeRuntime
                     value.Resources["ToggleButtonBorderBrush"] = B(scene?.Border ?? skin.Border);
                 }
             }
-            if (contrastComboBox && value is ComboBox combo) ApplyComboBoxContrast(combo);
+            if (value is ComboBox combo)
+            {
+                if (localDropdown is not null && authoredResources is not null)
+                {
+                    void Remember(string key)
+                    {
+                        if (!authoredResources.ContainsKey(key))
+                            authoredResources[key] = (combo.Resources.ContainsKey(key), combo.Resources.ContainsKey(key) ? combo.Resources[key] : null);
+                    }
+                    void Resource(string key, string? color)
+                    {
+                        if (color is null) return;
+                        Remember(key);
+                        combo.Resources[key] = B(color);
+                    }
+                    Resource("ComboBoxBackground", scene?.Fill);
+                    Resource("ComboBoxBackgroundPointerOver", scene?.HoverFill);
+                    Resource("ComboBoxBackgroundPressed", scene?.PressedFill);
+                    Resource("ComboBoxBackgroundFocused", scene?.Fill);
+                    Resource("ComboBoxDropDownBackground", localDropdown.PopupFill);
+                    Resource("ComboBoxDropDownBorderBrush", localDropdown.PopupBorder);
+                    foreach (var suffix in new[] { "", "PointerOver", "Pressed", "Focused", "Disabled" })
+                        Resource("ComboBoxBorderBrush" + suffix, suffix is "PointerOver" or "Focused" ? scene?.Focus ?? scene?.Border : scene?.Border);
+                    Resource("ComboBoxItemBackgroundPointerOver", scene?.HoverFill);
+                    Resource("ComboBoxItemBackgroundPressed", scene?.PressedFill);
+                    Resource("ComboBoxItemBackgroundSelected", scene?.SelectedFill);
+                    Resource("ComboBoxItemBackgroundSelectedPointerOver", scene?.HoverFill ?? scene?.SelectedFill);
+                    Resource("ComboBoxItemBackgroundSelectedPressed", scene?.PressedFill ?? scene?.SelectedFill);
+                    if (scene?.Fill is { } fill) combo.Background = B(fill);
+                    if (scene?.Border is { } edge) combo.BorderBrush = B(edge);
+                    if (localDropdown.FontRole is { } role) combo.FontFamily = Font(role);
+                    if (localDropdown.TextWeight is { } weight) combo.FontWeight = new Windows.UI.Text.FontWeight((ushort)weight);
+                    foreach (var suffix in new[] { "", "PointerOver", "Pressed", "Focused", "Disabled" })
+                    {
+                        Remember("ComboBoxForeground" + suffix);
+                        Remember("ComboBoxDropDownGlyphForeground" + suffix);
+                    }
+                    foreach (var suffix in new[] { "", "PointerOver", "Pressed", "Selected", "SelectedPointerOver", "SelectedPressed", "Disabled" })
+                        Remember("ComboBoxItemForeground" + suffix);
+                    ApplyComboBoxContrast(combo);
+                    foreach (var suffix in new[] { "", "PointerOver", "Pressed", "Focused", "Disabled" })
+                    {
+                        Resource("ComboBoxForeground" + suffix, suffix == "Disabled" ? scene?.DisabledForeground : scene?.Foreground);
+                        Resource("ComboBoxDropDownGlyphForeground" + suffix, suffix == "Disabled" ? scene?.DisabledForeground : localDropdown.GlyphColor ?? scene?.Foreground);
+                    }
+                    foreach (var suffix in new[] { "", "PointerOver", "Pressed", "Selected", "SelectedPointerOver", "SelectedPressed", "Disabled" })
+                        Resource("ComboBoxItemForeground" + suffix, suffix == "Disabled" ? scene?.DisabledForeground : localDropdown.ItemForeground);
+                    if (scene?.Foreground is { } ink) combo.Foreground = B(ink);
+                }
+                else if (contrastComboBox) ApplyComboBoxContrast(combo);
+                else if (hadDropdown && PaperFor(value) is null)
+                {
+                    if (originalForeground == DependencyProperty.UnsetValue) value.ClearValue(Control.ForegroundProperty);
+                    else value.SetValue(Control.ForegroundProperty, originalForeground);
+                }
+            }
+            hadDropdown = localDropdown is not null;
             hadScene = scene is not null;
         });
     }
@@ -443,6 +509,11 @@ public sealed class ThemeRuntime
         });
     }
 
+    internal void RefreshRegisteredControl(Control control)
+    {
+        if (_controls.TryGetValue(control, out var apply)) apply(control);
+    }
+
     private void OnTrackedControlLoaded(object sender, RoutedEventArgs args)
     {
         if (sender is Control control && _controls.TryGetValue(control, out var apply)) apply(control);
@@ -631,12 +702,14 @@ public sealed class ThemeRuntime
         return _fonts[role] = new FontFamily(Tokens.Text(token));
     }
 
-    public void ApplyType(TextBlock block, string role, string? colorToken = null, double? fontSize = null)
+    public void ApplyType(TextBlock block, string role, string? colorToken = null, double? fontSize = null,
+        int? weight = null, string? fontRole = null)
     {
         if (!_typed.TryGetValue(block, out var registration))
             block.Loaded += OnTrackedTextLoaded;
-        if (registration is null || registration.Role != role || registration.Color != colorToken || registration.FontSize != fontSize)
-            _typed.AddOrUpdate(block, registration = new TypeRegistration(role, colorToken, fontSize));
+        if (registration is null || registration.Role != role || registration.Color != colorToken || registration.FontSize != fontSize
+            || registration.Weight != weight || registration.FontRole != fontRole)
+            _typed.AddOrUpdate(block, registration = new TypeRegistration(role, colorToken, fontSize, weight, fontRole));
         ApplyRegisteredType(block, registration);
     }
 
@@ -651,13 +724,13 @@ public sealed class ThemeRuntime
     private void ApplyRegisteredType(TextBlock block, TypeRegistration registration)
     {
         var style = TypeStyle(registration.Role);
-        block.FontFamily = Font(style.FontRole);
+        block.FontFamily = Font(registration.FontRole ?? style.FontRole);
         var buttonScope = ButtonContentScope(block);
         var fontSize = registration.FontSize ?? buttonScope.Style?.FontSize;
         block.FontSize = fontSize ?? style.Size;
         block.LineHeight = fontSize is { } size ? Math.Max(size * 1.25, size + 2) : style.LineHeight;
         block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        block.FontWeight = new Windows.UI.Text.FontWeight((ushort)style.Weight);
+        block.FontWeight = new Windows.UI.Text.FontWeight((ushort)(registration.Weight ?? style.Weight));
         block.Foreground = ScopedBrush(block, registration.Color ?? style.ColorRole);
         registration.Paper = PaperFor(block);
         registration.ButtonScope = buttonScope;
@@ -974,7 +1047,7 @@ public sealed class ThemeRuntime
             if (element.IsLoaded) apply(element);
     }
 
-    private sealed record TypeRegistration(string Role, string? Color, double? FontSize)
+    private sealed record TypeRegistration(string Role, string? Color, double? FontSize, int? Weight, string? FontRole)
     {
         public int AppliedRevision { get; set; } = -1;
         public ProfilePaperPlan? Paper { get; set; }

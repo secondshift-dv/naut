@@ -143,8 +143,13 @@ public interface IFaceDetectorAdapter : IDisposable
 
 public static class FaceModelValidator
 {
-    public static void ValidateOrThrow(string modelPath, string expectedSha256, string logicalName) =>
-        ReadVerifiedBytes(modelPath, expectedSha256, logicalName);
+    public static void ValidateOrThrow(string modelPath, string expectedSha256, string logicalName)
+    {
+        if (!File.Exists(modelPath))
+            throw new FaceModelsUnavailableException($"{logicalName} model is missing: {modelPath}.");
+        using var stream = File.OpenRead(modelPath);
+        VerifyHash(modelPath, expectedSha256, logicalName, SHA256.HashData(stream));
+    }
 
     internal static byte[] ReadVerifiedBytes(string modelPath, string expectedSha256, string logicalName)
     {
@@ -154,13 +159,18 @@ public static class FaceModelValidator
         }
 
         var bytes = File.ReadAllBytes(modelPath);
-        var actual = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        VerifyHash(modelPath, expectedSha256, logicalName, SHA256.HashData(bytes));
+        return bytes;
+    }
+
+    private static void VerifyHash(string modelPath, string expectedSha256, string logicalName, byte[] hash)
+    {
+        var actual = Convert.ToHexStringLower(hash);
         if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
         {
             throw new FaceModelsUnavailableException(
                 $"{logicalName} model at {modelPath} is checksum-invalid; expected {expectedSha256}, found {actual}.");
         }
-        return bytes;
     }
 }
 

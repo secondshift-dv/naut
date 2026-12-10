@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Neuterradise.App.Media;
+using Neuterradise.App.Presentation;
 using Neuterradise.App.Shell;
 using Neuterradise.App.SystemServices.Database;
 using Neuterradise.App.SystemServices.Resources;
@@ -21,6 +22,10 @@ public sealed class ProfileFigureView : Grid, IDisposable
     private readonly StackPanel _controls = UI.V(4);
     private readonly TextBlock _state = UI.WrappedText(string.Empty, "caption", "textSecondary");
     private readonly Button _reset;
+    private readonly Button _help;
+    private readonly Button _contextReset;
+    private readonly FrameworkElement _buttonRow;
+    private FigurePresentationPlan? _presentation;
     private readonly Flyout _controlsHelp;
     private readonly SkImageView _thumbnail = new();
     private readonly ContentControl _host = new() { Visibility = Visibility.Collapsed };
@@ -65,21 +70,24 @@ public sealed class ProfileFigureView : Grid, IDisposable
             ButtonKind.Ghost,
             "icon.action.restore");
         _reset.IsEnabled = false;
+        _contextReset = UI.Button(UI.T("Figure.ResetView", "Reset view"), () => _lease?.ResetCamera(), ButtonKind.Ghost, "icon.action.restore");
+        _contextReset.Visibility = Visibility.Collapsed;
         _controlsHelp = new Flyout
         {
             Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top,
             Content = UI.V(4,
                 UI.WrappedText(UI.T("Figure.Control.Rotate", "Rotate · drag"), "caption"),
                 UI.WrappedText(UI.T("Figure.Control.Pan", "Pan · Shift + drag"), "caption"),
-                UI.WrappedText(UI.T("Figure.Control.Zoom", "Zoom · Ctrl + wheel"), "caption")),
+                UI.WrappedText(UI.T("Figure.Control.Zoom", "Zoom · Ctrl + wheel"), "caption"), _contextReset),
         };
         _controlsHelp.Opening += (_, _) => SetControlsOpen(true);
         _controlsHelp.Closed += (_, _) => SetControlsOpen(false);
-        var controls = UI.Button(UI.T("Figure.Controls", "Controls"), null, ButtonKind.Ghost);
-        controls.Flyout = _controlsHelp;
-        _controls.Children.Add(UI.Grid("auto", "*,*",
-            controls.Align(HorizontalAlignment.Left).At(0, 0),
-            _reset.Align(HorizontalAlignment.Right).At(0, 1)));
+        _help = UI.Button(UI.T("Figure.Controls", "Controls"), null, ButtonKind.Ghost);
+        _help.Flyout = _controlsHelp;
+        _buttonRow = UI.Grid("auto", "*,*",
+            _help.Align(HorizontalAlignment.Left).At(0, 0),
+            _reset.Align(HorizontalAlignment.Right).At(0, 1));
+        _controls.Children.Add(_buttonRow);
         _controls.Children.Add(_state);
         _controls.Margin = new Thickness(0, 6, 0, 0);
         Grid.SetRow(_controls, 1);
@@ -93,6 +101,25 @@ public sealed class ProfileFigureView : Grid, IDisposable
             runtime.ResourcesChanged += OnResourcesChanged;
             runtime.ModelRenderChanged += OnModelRenderChanged;
         }
+    }
+
+    public void ApplyPresentation(FigurePresentationPlan? plan)
+    {
+        if (_presentation == plan) return;
+        _presentation = plan;
+        MaxWidth = plan?.Width ?? double.PositiveInfinity;
+        MaxHeight = plan?.Height ?? double.PositiveInfinity;
+        _help.Visibility = plan?.ShowControls == false ? Visibility.Collapsed : Visibility.Visible;
+        _reset.Visibility = plan?.ShowReset == false ? Visibility.Collapsed : Visibility.Visible;
+        _contextReset.Visibility = plan?.ShowReset == false ? Visibility.Visible : Visibility.Collapsed;
+        ContextFlyout = plan is { ShowControls: false } or { ShowReset: false } ? _controlsHelp : null;
+        _buttonRow.Visibility = plan is { ShowControls: false, ShowReset: false } ? Visibility.Collapsed : Visibility.Visible;
+        var toolbarHidden = _buttonRow.Visibility == Visibility.Collapsed;
+        Grid.SetRow(_controls, toolbarHidden ? 0 : 1);
+        _controls.VerticalAlignment = toolbarHidden ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
+        _controls.Margin = toolbarHidden ? new Thickness(0) : new Thickness(0, 6, 0, 0);
+        if (plan?.ShowControls == false && _controlsOpen) _controlsHelp.Hide();
+        UpdateControls();
     }
 
     public bool IsLive => _lease is { IsDisposed: false };
@@ -283,6 +310,7 @@ public sealed class ProfileFigureView : Grid, IDisposable
             _loadedLod = lod;
             _loadedTextureDimension = textureDimension;
             _lease.CameraChanged += OnCameraChanged;
+            _lease.ContextRequested = ShowHiddenControls;
             UpdateControls();
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
@@ -321,6 +349,18 @@ public sealed class ProfileFigureView : Grid, IDisposable
             _ => _camera.DistanceScale < 0.72f,
         };
         return close ? (0, 4096) : (0, 2048);
+    }
+
+    private bool ShowHiddenControls()
+    {
+        if (_presentation is not ({ ShowControls: false } or { ShowReset: false }) || _lease is not { IsActive: true } lease)
+            return false;
+        return DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (!_disposed && IsLoaded && !_controlsOpen && ReferenceEquals(_lease, lease) && lease.IsActive
+                && _presentation is ({ ShowControls: false } or { ShowReset: false }))
+                _controlsHelp.ShowAt(this);
+        }) == true;
     }
 
     private void OnCameraChanged()
@@ -433,6 +473,7 @@ public sealed class ProfileFigureView : Grid, IDisposable
         {
             _camera = lease.Camera;
             lease.CameraChanged -= OnCameraChanged;
+            lease.ContextRequested = null;
             lease.Dispose();
         }
         _lease = null;
@@ -446,12 +487,15 @@ public sealed class ProfileFigureView : Grid, IDisposable
     {
         // The durable preview has its own baked stage background. Keep it for fallback,
         // but remove it from the composition once the transparent live viewport is ready.
-        _thumbnail.Visibility = IsLive ? Visibility.Collapsed : Visibility.Visible;
+        var live = IsLive && (_presentation is null || HasUsableViewport);
+        _thumbnail.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
         _reset.IsEnabled = _lease is { IsDisposed: false, IsActive: true };
-        _state.Text = IsLive ? string.Empty : _load is not null || _cameraLoad is not null
+        _contextReset.IsEnabled = _lease is { IsDisposed: false };
+        _state.Text = live ? string.Empty : _load is not null || _cameraLoad is not null
             ? UI.T("Figure.Loading", "Loading 3D...")
             : UI.T("Figure.ThumbnailFallback", "Preview image - live 3D is unavailable");
-        _state.Visibility = IsLive ? Visibility.Collapsed : Visibility.Visible;
+        _state.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+        _controls.Visibility = _buttonRow.Visibility == Visibility.Collapsed && live ? Visibility.Collapsed : Visibility.Visible;
     }
 
     public new void Dispose()

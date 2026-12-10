@@ -25,6 +25,27 @@ public enum VideoPurpose { Playback = -1, Primary = 0, Secondary, Hover, Backdro
 public sealed class SkVideoView : SKCanvasElement, IDisposable
 {
     private const int FramesPerSecond = 24;
+    private MediaAperturePlan? _aperture;
+    private MediaApertureClip? _apertureClip;
+    public MediaAperturePlan? Aperture
+    {
+        get => _aperture;
+        set
+        {
+            if (_aperture == value) return;
+            _aperture = value;
+            _apertureClip?.Dispose();
+            _apertureClip = null;
+            PrepareAperture();
+            Invalidate();
+        }
+    }
+
+    private void PrepareAperture()
+    {
+        if (IsLoaded && Aperture is { HasMask: true } plan)
+            (_apertureClip ??= new MediaApertureClip()).PrepareMask(plan, Invalidate);
+    }
     private const int BmpHeaderBytes = 54;
     private const int BmpRowBufferBytes = 64 * 1024;
     private const int MaximumEncodedFrameBytes = 8 * 1024 * 1024;
@@ -71,6 +92,7 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         IsHitTestVisible = false;
         Loaded += (_, _) =>
         {
+            PrepareAperture();
             EnsurePlayback();
             NotifyFrame();
         };
@@ -83,6 +105,8 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
                 if (!_disposed && !IsLoaded)
                 {
                     StopDecoder();
+                    _apertureClip?.Dispose();
+                    _apertureClip = null;
                 }
             });
         };
@@ -879,11 +903,26 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
 
         canvas.Save();
         canvas.ClipRect(viewport);
+        var aperture = Aperture;
+        if (aperture is not null)
+        {
+            if (!(_apertureClip ??= new MediaApertureClip()).Begin(canvas, viewport, aperture))
+            {
+                canvas.Restore();
+                return;
+            }
+            if (aperture.HasMask) canvas.Save();
+        }
         if (placement.Rotation != 0) canvas.RotateDegrees((float)placement.Rotation, viewport.MidX, viewport.MidY);
         if (_backdropStageAspect is not null)
             BackdropViewport.DrawExtended(canvas, _frame, destination, viewport, _renderPaint,
                 static (target, bitmap, bounds, paint) => target.DrawBitmap(bitmap, bounds, paint));
         else canvas.DrawBitmap(_frame, destination, _renderPaint);
+        if (aperture is { HasMask: true })
+        {
+            canvas.Restore();
+            _apertureClip!.End(canvas, viewport, aperture);
+        }
         canvas.Restore();
     }
 
@@ -902,6 +941,8 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         StopDecoder();
         _playbackClock = null;
         _playAudio = false;
+        _apertureClip?.Dispose();
+        _apertureClip = null;
         _renderPaint.Dispose();
     }
 }

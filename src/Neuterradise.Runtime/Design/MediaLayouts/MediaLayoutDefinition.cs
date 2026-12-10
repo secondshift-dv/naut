@@ -47,14 +47,25 @@ public sealed record MediaLayoutDefinition(
 {
     public IReadOnlyDictionary<string, ComponentVisualStyle>? Visuals { get; init; }
     public bool ShowDecorativeHeart { get; init; } = true;
+    public MediaAperturePlan? Aperture { get; init; }
+    public string? ArtworkOverlayPath { get; init; }
+    public string? ArtworkOverlayIdentity { get; init; }
+    public IReadOnlyDictionary<string, DropdownPresentationPlan>? Dropdowns { get; init; }
+    public PagerPresentationPlan? Pager { get; init; }
 
     public double MediaWidth => CardWidth * MediaWidthFraction;
 
+    private ComponentVisualStyle? MetadataVisual => Visuals?.GetValueOrDefault("metadata");
+    private double MetadataLineHeight => Math.Max((MetadataVisual?.TextSize ?? 12) * 1.25, (MetadataVisual?.TextSize ?? 12) + 2);
+    public double GetLiveFooterHeight() => MetadataVisual is null ? 26 : Math.Max(26, MetadataLineHeight + 8);
+    private double BelowHeight => MetadataVisual is null ? 48
+        : Math.Max(48, MetadataLineHeight * Math.Max(1, MetadataLines) + 2 * (MetadataVisual.VerticalPadding ?? 6)
+            + 2 * (MetadataVisual.BorderWidth ?? FrameThickness) + Math.Max(0, MetadataLines - 1));
     public double CardHeight => MetadataPlacement switch
     {
         MediaMetadataPlacement.Side => Math.Max(150, MediaWidth / Math.Max(0.5, Aspect)),
-        MediaMetadataPlacement.Below => (CardWidth / Math.Max(0.5, Aspect)) + 48,
-        MediaMetadataPlacement.LiveOverlay => (CardWidth / Math.Max(0.5, Aspect)) + 26,
+        MediaMetadataPlacement.Below => (CardWidth / Math.Max(0.5, Aspect)) + BelowHeight,
+        MediaMetadataPlacement.LiveOverlay => (CardWidth / Math.Max(0.5, Aspect)) + GetLiveFooterHeight(),
         _ => CardWidth / Math.Max(0.5, Aspect),
     };
 }

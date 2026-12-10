@@ -162,6 +162,49 @@ public static class UI
         return block;
     }
 
+    internal static Grid OutlinedText(TextBlock block, string role, string color, double width, double opacity,
+        out TextBlock[] strokes, double? fontSize = null, int? weight = null, string? fontRole = null)
+    {
+        var outlined = new Grid();
+        strokes = new TextBlock[4];
+        var offsets = new[] { (-width, 0.0), (width, 0.0), (0.0, -width), (0.0, width) };
+        for (var index = 0; index < offsets.Length; index++)
+        {
+            var (x, y) = offsets[index];
+            var stroke = Text(block.Text, role, color, block.MaxLines);
+            if (fontSize is not null || weight is not null || fontRole is not null)
+                ThemeRuntime.Current.ApplyType(stroke, role, color, fontSize, weight, fontRole);
+            stroke.TextAlignment = block.TextAlignment;
+            stroke.TextWrapping = block.TextWrapping;
+            stroke.VerticalAlignment = block.VerticalAlignment;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(stroke, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+            stroke.Opacity = opacity;
+            stroke.IsHitTestVisible = false;
+            stroke.RenderTransform = new TranslateTransform { X = x, Y = y };
+            outlined.Children.Add(stroke);
+            strokes[index] = stroke;
+        }
+        outlined.Children.Add(block);
+        return outlined;
+    }
+
+    internal static void ApplyComponentChrome(Border border, ComponentVisualStyle? style)
+    {
+        if (style is null) return;
+        if (style.Radius is { } radius) border.CornerRadius = new CornerRadius(radius);
+        if (style.BorderWidth is { } width) border.BorderThickness = new Thickness(width);
+        var padding = border.Padding;
+        border.Padding = new Thickness(style.HorizontalPadding ?? padding.Left, style.VerticalPadding ?? padding.Top,
+            style.HorizontalPadding ?? padding.Right, style.VerticalPadding ?? padding.Bottom);
+        if (style.Fill is not null || style.Border is not null)
+            ThemeRuntime.Current.TrackThemeElement(border, element =>
+            {
+                var theme = ThemeRuntime.Current;
+                if (style.Fill is { } fill) element.Background = theme.ScopedBrush(element, fill);
+                if (style.Border is { } stroke) element.BorderBrush = theme.ScopedBrush(element, stroke);
+            });
+    }
+
     public static TextBlock WrappedText(string? text = null, string role = "body", string? color = null)
     {
         var block = Text(text, role, color);
@@ -447,6 +490,20 @@ public static class UI
             value.Resources["ToggleButtonBackgroundChecked"] = theme.Brush("#993C1539");
             value.Resources["ToggleButtonForegroundChecked"] = accent;
         });
+    }
+
+    internal static void ClearOverlayControl(Control control)
+    {
+        // The retained pager ComboBox changes presentation in place. Remove only the
+        // resources owned by the previous overlay projection before re-registering it.
+        foreach (var prefix in new[] { "Button", "ToggleButton", "TextControl", "ComboBox" })
+        foreach (var suffix in new[] { "Background", "BackgroundPointerOver", "BackgroundPressed", "BackgroundFocused",
+            "Foreground", "ForegroundPointerOver", "ForegroundPressed", "ForegroundFocused",
+            "BorderBrush", "BorderBrushPointerOver", "BorderBrushFocused" })
+            control.Resources.Remove(prefix + suffix);
+        control.Resources.Remove("ToggleButtonBackgroundChecked");
+        control.Resources.Remove("ToggleButtonForegroundChecked");
+        control.ClearValue(Control.ForegroundProperty);
     }
 
     public static FrameworkElement DecoratedControl(Control control)

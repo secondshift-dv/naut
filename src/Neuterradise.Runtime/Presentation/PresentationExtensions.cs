@@ -20,6 +20,8 @@ public sealed record SurfaceNode(string Kind, string? Semantic, double Spacing, 
     public SceneMotionPlan? Motion { get; init; }
     public SceneButtonStyle? ButtonStyle { get; init; }
     public double? BannerAspect { get; init; }
+    public SceneChromePlan? Chrome { get; init; }
+    public MediaAperturePlan? Aperture { get; init; }
 
     public bool HasRegion(string id) => Semantic == id || Children.Any(child => child.HasRegion(id));
 }
@@ -28,6 +30,40 @@ public sealed record SceneButtonStyle(
     string? Fill, string? HoverFill, string? PressedFill, string? SelectedFill, string? DisabledFill,
     string? Foreground, string? DisabledForeground, string? Border, string? Focus,
     double? Radius, double? BorderWidth, double? HorizontalPadding, double? VerticalPadding, double? FontSize);
+
+public sealed record DropdownPresentationPlan(SceneButtonStyle? Style, string? PopupFill, string? PopupBorder,
+    string? ItemForeground, string? GlyphColor, string? FontRole, int? TextWeight);
+
+public sealed record PagerPresentationPlan(SceneButtonStyle? Style, string? SelectedForeground, double? Size,
+    double? Spacing, string Alignment)
+{
+    public double ButtonSize => Size ?? 28;
+    public double Gap => Spacing ?? 4;
+    public double CompactWidth() => Math.Max(450, 11 * ButtonSize + 10 * Gap + 24);
+}
+
+public sealed record ProfileToolsPresentationPlan(string Orientation, double Spacing, IReadOnlyList<string> Order,
+    IReadOnlyList<string> Hidden, IReadOnlyList<string> IconOnly, SceneButtonStyle? Style)
+{
+    public IReadOnlyDictionary<string, SceneButtonStyle>? Styles { get; init; }
+    public static IReadOnlyList<string> ActionIds { get; } = Array.AsReadOnly(new[] { "back", "edit", "private-note", "add-media", "open-folder", "jump-media" });
+
+    public SceneButtonStyle? StyleFor(string id)
+    {
+        if (Styles?.GetValueOrDefault(id) is not { } local) return Style;
+        if (Style is not { } shared) return local;
+        return new(local.Fill ?? shared.Fill, local.HoverFill ?? shared.HoverFill, local.PressedFill ?? shared.PressedFill,
+            local.SelectedFill ?? shared.SelectedFill, local.DisabledFill ?? shared.DisabledFill,
+            local.Foreground ?? shared.Foreground, local.DisabledForeground ?? shared.DisabledForeground,
+            local.Border ?? shared.Border, local.Focus ?? shared.Focus, local.Radius ?? shared.Radius,
+            local.BorderWidth ?? shared.BorderWidth, local.HorizontalPadding ?? shared.HorizontalPadding,
+            local.VerticalPadding ?? shared.VerticalPadding, local.FontSize ?? shared.FontSize);
+    }
+    public IEnumerable<string> OrderedActions() => Order.Concat(ActionIds.Where(id => !Order.Contains(id, StringComparer.Ordinal)));
+}
+
+public sealed record SceneChromePlan(string? Fill, string? Border, double? BorderWidth, double? Radius,
+    string Horizontal, string Vertical, double? MaxWidth, double? MinHeight, bool Clip, double? Opacity, int? Order, string Orientation);
 
 public sealed record SceneKeyframe(double Time, double X, double Y, double Scale, double Rotation, double Opacity);
 public sealed record SceneMotionPlan(double Seconds, bool Loop, IReadOnlyList<SceneKeyframe> Keyframes);
@@ -41,7 +77,19 @@ public sealed record TypographyPlan(TypographyFace Display, TypographyFace Headi
 public sealed record SemanticIconSkin(string Path, string? SelectedPath, double StrokeWidth);
 
 public sealed record ComponentVisualStyle(SemanticIconSkin? Icon, double? IconSize, string? IconColor,
-    string? SelectedColor, double? TextSize, string? TextColor);
+    string? SelectedColor, double? TextSize, string? TextColor)
+{
+    public int? TextWeight { get; init; }
+    public string? FontRole { get; init; }
+    public string? OutlineColor { get; init; }
+    public double? OutlineWidth { get; init; }
+    public string? Fill { get; init; }
+    public string? Border { get; init; }
+    public double? Radius { get; init; }
+    public double? BorderWidth { get; init; }
+    public double? HorizontalPadding { get; init; }
+    public double? VerticalPadding { get; init; }
+}
 
 public sealed record NavigationScenePlan(SurfaceNode Scene, string Dock, double Extent, bool Immersive)
 {
@@ -178,6 +226,14 @@ public sealed partial class PresentationCompiler
                 else bannerAspect = context.Number(node, "bannerAspect", 2, 0.25, 8);
             }
             var buttonStyle = ReadSceneButtonStyle(node, context, world && modular && type is not ("image" or "shape" or "spacer" or "divider"));
+            var chrome = ReadSceneChrome(node, context, modular, type, semantic, children);
+            var aperture = ReadAperture(node, context);
+            if (aperture is not null && (!modular || type != "image"))
+                context.Error("scene.aperture", "Scene aperture requires a modular decorative image.");
+            if (type != "overlay" && children.Any(child => child.Chrome?.Order is not null))
+                context.Error("scene.chrome.order", "Layer order belongs to a direct overlay child.");
+            if (type == "overlay" && children.Any(child => child.Chrome?.Order is not null) && children.Any(child => child.HasRegion("figure")))
+                context.Error("scene.chrome.order", "Native Figure does not support authored overlay ordering.");
             if (hasSize && (context.ContractVersion < 3 || !modular))
                 context.Error("surface", "Region dimensions require a modular Presentation Contract 3 surface.");
             return new SurfaceNode(type, semantic, context.Number(node, "spacing", 12, 0, 64),
@@ -193,6 +249,8 @@ public sealed partial class PresentationCompiler
                 Motion = motion,
                 ButtonStyle = buttonStyle,
                 BannerAspect = bannerAspect,
+                Chrome = chrome,
+                Aperture = aperture,
                 Placement = modular ? new NodeLayout(
                     Width: node.TryGetProperty("width", out _) ? context.Number(node, "width", 320, semantic == "figure" ? 200 : 48, bannerRegion ? 4096 : 1440) : null,
                     Height: node.TryGetProperty("height", out _) ? context.Number(node, "height", 320, semantic == "figure" ? 240 : 24, bannerRegion ? 4096 : 960) : null,
@@ -212,6 +270,7 @@ public sealed partial class PresentationCompiler
             if (animatedCount > Math.Min(MaxBackdropLayers, context.Definition.Performance.MaxAnimatedLayers))
                 context.Error("scene.motion", "Scene animation exceeds its declared layer budget.");
             if (result?.CanvasPlacement is not null) context.Error("surface.position", "The arrangement root cannot be a positioned child.");
+            if (result?.Chrome?.Order is not null) context.Error("scene.chrome.order", "The arrangement root cannot have layer order.");
             string[] required = navigation ? semantics : spotlight ? ["artwork", "identity"] : kind == DefinitionKinds.HomeLayout
                 ? modular ? ["featured"] : ["featured", "activity", "statistics"]
                 : modular ? ["identity", "media"] : ["identity", "overview", "media", "related", "faces", "actions", "review"];
@@ -518,10 +577,188 @@ public sealed partial class PresentationCompiler
             && bounds.Left >= 0 && bounds.Top >= 0 && bounds.Right <= 24 && bounds.Bottom <= 24;
     }
 
-    private static IReadOnlyDictionary<string, ComponentVisualStyle>? ReadComponentVisuals(JsonElement spec, SpecContext context, bool media)
+    private static JsonElement? Contract5Object(JsonElement spec, SpecContext context, string name, params string[] fields)
+    {
+        if (!spec.TryGetProperty(name, out var value)) return null;
+        if (context.ContractVersion < 5 || value.ValueKind != JsonValueKind.Object)
+        {
+            context.Error(name, "Expected a Contract 5 object.");
+            return null;
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in value.EnumerateObject())
+            if (!fields.Contains(property.Name, StringComparer.Ordinal) || !seen.Add(property.Name))
+                context.Error(name, $"Unsupported or duplicate property '{property.Name}'.");
+        return value;
+    }
+
+    private static IReadOnlyDictionary<string, DropdownPresentationPlan>? ReadDropdowns(JsonElement spec, SpecContext context, string[] keys)
+    {
+        if (Contract5Object(spec, context, "dropdowns", keys) is not { } values) return null;
+        var result = new Dictionary<string, DropdownPresentationPlan>(StringComparer.Ordinal);
+        foreach (var property in values.EnumerateObject())
+        {
+            if (property.Value.ValueKind != JsonValueKind.Object)
+            {
+                context.Error("dropdowns", "Expected a dropdown style object.");
+                continue;
+            }
+            var value = property.Value;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var field in value.EnumerateObject())
+                if (!seen.Add(field.Name) || field.Name is not ("buttonStyle" or "popupFill" or "popupBorder" or "itemForeground" or "glyphColor" or "fontRole" or "textWeight"))
+                    context.Error("dropdowns", $"Unsupported or duplicate field '{field.Name}'.");
+            string? Color(string key) => value.TryGetProperty(key, out _) ? context.Color(value, key, "token:textPrimary") : null;
+            var weight = value.TryGetProperty("textWeight", out _) ? context.Number(value, "textWeight", 400, 100, 900) : (double?)null;
+            if (weight is { } w && w != Math.Truncate(w)) context.Error("dropdowns.textWeight", "Expected an integer.");
+            result[property.Name] = new(ReadSceneButtonStyle(value, context, true), Color("popupFill"), Color("popupBorder"),
+                Color("itemForeground"), Color("glyphColor"),
+                value.TryGetProperty("fontRole", out _) ? context.Enum(value, "fontRole", ["display", "heading", "body", "mono"], "body") : null, (int?)weight);
+        }
+        return result;
+    }
+
+    private static PagerPresentationPlan? ReadPager(JsonElement spec, SpecContext context)
+    {
+        if (Contract5Object(spec, context, "pager", "buttonStyle", "selectedForeground", "size", "spacing", "alignment") is not { } value)
+            return null;
+        var style = ReadSceneButtonStyle(value, context, true);
+        var size = value.TryGetProperty("size", out _) ? context.Number(value, "size", 28, 28, 40) : (double?)null;
+        if (style is not null && ((style.HorizontalPadding ?? 4) > 8 || (style.VerticalPadding ?? 0) > 4
+            || (style.FontSize ?? 12) * 1.25 + 2 * (style.VerticalPadding ?? 0) + 2 * (style.BorderWidth ?? 1) > (size ?? 28)))
+            context.Error("pager.buttonStyle", "Button text and padding must fit within the bounded pager size.");
+        return new(style,
+            value.TryGetProperty("selectedForeground", out _) ? context.Color(value, "selectedForeground", "token:textOnAccent") : null,
+            size,
+            value.TryGetProperty("spacing", out _) ? context.Number(value, "spacing", 4, 0, 12) : null,
+            context.Enum(value, "alignment", ["left", "center", "right"], "center"));
+    }
+
+    private static ProfileToolsPresentationPlan? ReadProfileTools(JsonElement spec, SpecContext context)
+    {
+        if (Contract5Object(spec, context, "tools", "orientation", "spacing", "order", "hidden", "iconOnly", "buttonStyle", "styles") is not { } value)
+            return null;
+        IReadOnlyList<string> ReadIds(string name)
+        {
+            if (!value.TryGetProperty(name, out var array)) return [];
+            if (array.ValueKind != JsonValueKind.Array || array.GetArrayLength() > ProfileToolsPresentationPlan.ActionIds.Count)
+            {
+                context.Error("tools." + name, "Expected a bounded array of Profile tool ids.");
+                return [];
+            }
+            var ids = new List<string>();
+            foreach (var entry in array.EnumerateArray())
+            {
+                var id = entry.ValueKind == JsonValueKind.String ? entry.GetString() : null;
+                if (id is null || !ProfileToolsPresentationPlan.ActionIds.Contains(id, StringComparer.Ordinal) || ids.Contains(id, StringComparer.Ordinal))
+                    context.Error("tools." + name, "Unknown or duplicate Profile tool id.");
+                else ids.Add(id);
+            }
+            return ids;
+        }
+        Dictionary<string, SceneButtonStyle>? styles = null;
+        if (Contract5Object(value, context, "styles", ProfileToolsPresentationPlan.ActionIds.ToArray()) is { } entries)
+        {
+            styles = new(StringComparer.Ordinal);
+            foreach (var entry in entries.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.Object || entry.Value.EnumerateObject().Count() != 1
+                    || !entry.Value.TryGetProperty("buttonStyle", out _))
+                    context.Error("tools.styles", "Each tool style must contain only buttonStyle.");
+                else if (ReadSceneButtonStyle(entry.Value, context, true) is { } style)
+                    styles[entry.Name] = style;
+            }
+        }
+        return new(context.Enum(value, "orientation", ["wrap", "column"], "wrap"),
+            context.Number(value, "spacing", 8, 0, 24), ReadIds("order"), ReadIds("hidden"), ReadIds("iconOnly"),
+            ReadSceneButtonStyle(value, context, true)) { Styles = styles };
+    }
+
+    private static SceneChromePlan? ReadSceneChrome(JsonElement node, SpecContext context, bool modular, string type,
+        string? semantic, IReadOnlyList<SurfaceNode> children)
+    {
+        if (Contract5Object(node, context, "chrome", "fill", "border", "borderWidth", "radius", "horizontal", "vertical",
+            "maxWidth", "minHeight", "clip", "opacity", "order", "orientation") is not { } value) return null;
+        if (!modular || type is "spacer" or "divider") context.Error("scene.chrome", "Chrome requires a modular visual region.");
+        bool HasSemantic(SurfaceNode child) => child.Semantic is not null || child.Children.Any(HasSemantic);
+        var interactive = semantic is not null || children.Any(HasSemantic);
+        string[] nativeRegions = ["figure", "media", "faces", "recent-media", "featured", "recent", "favorites", "profiles", "discovery", "artwork"];
+        var native = nativeRegions.Contains(semantic, StringComparer.Ordinal) ||
+            children.Any(child => nativeRegions.Any(child.HasRegion));
+        if (value.TryGetProperty("clip", out var clip) && clip.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            context.Error("scene.chrome.clip", "Expected a boolean.");
+        if (interactive && (context.Bool(value, "clip", false) || value.TryGetProperty("opacity", out _)))
+            context.Error("scene.chrome", "Clipping and opacity are limited to decorative subtrees.");
+        if (native && (value.TryGetProperty("maxWidth", out _) || value.TryGetProperty("minHeight", out _) || value.TryGetProperty("horizontal", out _) || value.TryGetProperty("vertical", out _)
+            || value.TryGetProperty("borderWidth", out _) || value.TryGetProperty("radius", out _)))
+            context.Error("scene.chrome", "Native and virtualized regions retain their existing geometry.");
+        var orientation = context.Enum(value, "orientation", ["vertical", "wrap"], "vertical");
+        if (value.TryGetProperty("orientation", out _) && (type != "stack" || native))
+            context.Error("scene.chrome.orientation", "Wrap requires a stack without native Figure or virtualized collections.");
+        double? Number(string key, double min, double max) => value.TryGetProperty(key, out _) ? context.Number(value, key, min, min, max) : null;
+        string? Color(string key) => value.TryGetProperty(key, out _) ? context.Color(value, key, "token:surface1") : null;
+        var order = Number("order", 0, 48);
+        if (order is { } o && (o != Math.Truncate(o) || interactive))
+            context.Error("scene.chrome.order", "Expected an integer order for a decorative overlay child.");
+        return new(Color("fill"), Color("border"), Number("borderWidth", 0, 6), Number("radius", 0, 64),
+            context.Enum(value, "horizontal", ["stretch", "left", "center", "right"], "stretch"),
+            context.Enum(value, "vertical", ["stretch", "top", "center", "bottom"], "stretch"),
+            Number("maxWidth", 48, 1920), Number("minHeight", 0, 480), context.Bool(value, "clip", false),
+            Number("opacity", 0, 1), (int?)order, orientation);
+    }
+
+    private static MediaAperturePlan? ReadAperture(JsonElement spec, SpecContext context, string name = "aperture")
+    {
+        if (Contract5Object(spec, context, name, "shape", "radius", "inset", "mask") is not { } value) return null;
+        var shape = context.Enum(value, "shape", MediaAperturePlan.Shapes, "rect");
+        if (shape != "rounded" && value.TryGetProperty("radius", out _))
+            context.Error("aperture.radius", "Radius requires a rounded aperture.");
+        var hasMask = value.TryGetProperty("mask", out _);
+        string? maskPath = null;
+        string? maskIdentity = null;
+        if (hasMask)
+        {
+            var mask = context.String(value, "mask", "");
+            if (!context.Manifest.Assets.Any(asset => asset.Id == mask && asset.Kind == PackAssetKind.Image
+                && string.Equals(Path.GetExtension(asset.Path), ".png", StringComparison.OrdinalIgnoreCase)))
+                context.Error("aperture.mask", "The alpha mask must reference a PNG Image asset in this pack.");
+            maskPath = context.Asset(mask, PackAssetKind.Image, "aperture.mask");
+            maskIdentity = $"aperture:{context.Manifest.PackId}:{context.ContentHash}:{mask}";
+        }
+        return new(shape, context.Number(value, "radius", 0, 0, 96), context.Number(value, "inset", 0, 0, .3))
+        {
+            HasMask = hasMask, MaskPath = maskPath, MaskIdentity = maskIdentity,
+        };
+    }
+
+    private static IdentityPresentationPlan? ReadIdentityPresentation(JsonElement spec, SpecContext context)
+    {
+        if (Contract5Object(spec, context, "identity", "order", "preferences", "spacing", "padding", "background", "border", "borderWidth", "radius") is not { } value)
+            return null;
+        double? Number(string key, double min, double max) => value.TryGetProperty(key, out _) ? context.Number(value, key, min, min, max) : null;
+        string? Color(string key) => value.TryGetProperty(key, out _) ? context.Color(value, key, "token:canvas") : null;
+        return new(context.Enum(value, "order", ["legacy", "name-first", "category-first"], "legacy"),
+            context.Enum(value, "preferences", ["row", "column"], "row"),
+            Number("spacing", 0, 32), Number("padding", 0, 48), Color("background"), Color("border"),
+            Number("borderWidth", 0, 6), Number("radius", 0, 64));
+    }
+
+    private static FigurePresentationPlan? ReadFigurePresentation(JsonElement spec, SpecContext context)
+    {
+        if (Contract5Object(spec, context, "figure", "width", "height", "showControls", "showReset") is not { } value) return null;
+        foreach (var name in new[] { "showControls", "showReset" })
+            if (value.TryGetProperty(name, out var flag) && flag.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                context.Error("figure." + name, "Expected a boolean.");
+        return new(value.TryGetProperty("width", out _) ? context.Number(value, "width", 300, 200, 1200) : null,
+            value.TryGetProperty("height", out _) ? context.Number(value, "height", 320, 180, 1200) : null,
+            context.Bool(value, "showControls", true), context.Bool(value, "showReset", true));
+    }
+
+    private static IReadOnlyDictionary<string, ComponentVisualStyle>? ReadComponentVisuals(JsonElement spec, SpecContext context, bool media,
+        IReadOnlyCollection<string>? textOnly = null, double nameMaxSize = 64)
     {
         if (!spec.TryGetProperty("visuals", out var source)) return null;
-        if (context.ContractVersion < 4 || source.ValueKind != JsonValueKind.Object)
+        if (context.ContractVersion < (textOnly is null ? 4 : 5) || source.ValueKind != JsonValueKind.Object)
         {
             context.Error("visuals", "Component visuals require a Contract 4 object.");
             return null;
@@ -529,19 +766,37 @@ public sealed partial class PresentationCompiler
         var result = new Dictionary<string, ComponentVisualStyle>(StringComparer.Ordinal);
         foreach (var property in source.EnumerateObject())
         {
-            var header = !media && property.Name is ("tags" or "media" or "overview" or "related");
-            var selectable = property.Name == "favorite" || (!media && property.Name == "rating");
-            if (!(header || selectable || (media && property.Name is ("open" or "info"))) || property.Value.ValueKind != JsonValueKind.Object)
+            var header = textOnly is null && !media && property.Name is ("tags" or "media" or "overview" or "related");
+            var v5 = context.ContractVersion >= 5;
+            var identityText = textOnly is null && !media && v5 && property.Name is ("name" or "category");
+            var chip = textOnly is null && !media && v5 && property.Name is ("category" or "tagChip");
+            var metadata = media && v5 && property.Name == "metadata";
+            var caption = textOnly?.Contains(property.Name, StringComparer.Ordinal) == true;
+            var text = header || identityText || chip || metadata || caption;
+            var selectable = textOnly is null && (property.Name == "favorite" || (!media && property.Name == "rating"));
+            if (!(text || selectable || (media && property.Name is ("open" or "info"))) || property.Value.ValueKind != JsonValueKind.Object)
             {
                 context.Error("visuals", $"Unknown or invalid component '{property.Name}'.");
                 continue;
             }
             var value = property.Value;
+            if (v5 && result.ContainsKey(property.Name))
+                context.Error("visuals", $"Duplicate component '{property.Name}'.");
+            var fields = v5 ? new HashSet<string>(StringComparer.Ordinal) : null;
             foreach (var field in value.EnumerateObject())
-                if (!(field.Name is ("path" or "strokeWidth" or "iconSize" or "iconColor")
+            {
+                if (fields is not null && !fields.Add(field.Name))
+                    context.Error("visuals", $"Duplicate field '{field.Name}' for '{property.Name}'.");
+                if (!((!identityText && !chip && !metadata && !caption) && field.Name is ("path" or "strokeWidth" or "iconSize" or "iconColor")
                     || (selectable && field.Name is ("selectedPath" or "selectedColor"))
-                    || (header && field.Name is ("textSize" or "textColor"))))
+                    || (text && field.Name is ("textSize" or "textColor"))
+                    || (v5 && text && field.Name is ("fontRole" or "textWeight"))
+                    || (identityText && field.Name is ("outlineColor" or "outlineWidth"))
+                    || ((chip || metadata) && field.Name is ("fill" or "border" or "radius" or "borderWidth" or "horizontalPadding" or "verticalPadding"))))
                     context.Error("visuals", $"Unsupported field '{field.Name}' for '{property.Name}'.");
+            }
+            if (value.TryGetProperty("outlineWidth", out _) && !value.TryGetProperty("outlineColor", out _))
+                context.Error("visuals", "outlineWidth requires outlineColor.");
             SemanticIconSkin? icon = null;
             if (value.TryGetProperty("path", out _))
             {
@@ -556,8 +811,18 @@ public sealed partial class PresentationCompiler
             string? Color(string key) => value.TryGetProperty(key, out _) ? context.Color(value, key, "token:textPrimary") : null;
             double? Number(string key, double min, double max) => value.TryGetProperty(key, out _)
                 ? context.Number(value, key, min, min, max) : null;
+            var weight = Number("textWeight", 100, 900);
+            if (weight is { } w && w != Math.Truncate(w)) context.Error("visuals.textWeight", "Text weight must be an integer.");
             result[property.Name] = new(icon, Number("iconSize", 8, 24), Color("iconColor"), Color("selectedColor"),
-                Number("textSize", 8, 24), Color("textColor"));
+                Number("textSize", 8, property.Name == "name" ? nameMaxSize : property.Name == "count" ? 14 : 24), Color("textColor"))
+            {
+                TextWeight = (int?)weight,
+                FontRole = value.TryGetProperty("fontRole", out _) ? context.Enum(value, "fontRole", ["display", "heading", "body", "mono"], "body") : null,
+                OutlineColor = Color("outlineColor"), OutlineWidth = Number("outlineWidth", .5, 2),
+                Fill = Color("fill"), Border = Color("border"), Radius = Number("radius", 0, 48),
+                BorderWidth = Number("borderWidth", 0, 4), HorizontalPadding = Number("horizontalPadding", 0, 24),
+                VerticalPadding = Number("verticalPadding", 0, 12),
+            };
         }
         return result;
     }

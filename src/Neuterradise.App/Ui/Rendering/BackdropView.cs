@@ -663,7 +663,8 @@ internal sealed class BackdropCanvas : SKCanvasElement
                 ? PresentationVisualPolicy.CalmTint(tokens.Resolve("token:canvas"), tokens.Resolve(layer.Color))
                 : tokens.Resolve(layer.Color)),
             layer.Color2 is null ? null : SkiaColor.From(tokens.Resolve(layer.Color2)),
-            layer.Stops?.Select(stop => SkiaColor.From(tokens.Resolve(stop.Color))).ToArray(),
+            layer.Stops?.Select(stop => SkiaColor.From(tokens.Resolve(stop.Color)))
+                .Select(color => color.WithAlpha((byte)(color.Alpha * layer.Opacity))).ToArray(),
             layer.Stops?.Select(stop => (float)stop.Offset).ToArray()))];
 
         foreach (var shader in _bokehShaders.Values) shader.Dispose();
@@ -839,7 +840,7 @@ internal sealed class BackdropCanvas : SKCanvasElement
                     var dx = (float)Math.Cos(angle) * Math.Max(w, h) / 2;
                     var dy = (float)Math.Sin(angle) * Math.Max(w, h) / 2;
                     using var gradientShader = SKShader.CreateLinearGradient(new SKPoint((w / 2) - dx, (h / 2) - dy), new SKPoint((w / 2) + dx, (h / 2) + dy),
-                        [.. stops.Select(c => c.WithAlpha((byte)(c.Alpha * layer.Opacity)))], colors.Offsets, SKShaderTileMode.Clamp);
+                        stops, colors.Offsets, SKShaderTileMode.Clamp);
                     paint.Shader = gradientShader;
                     try { canvas.DrawRect(rect, paint); }
                     finally { ClearPaintResources(paint); }

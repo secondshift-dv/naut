@@ -38,6 +38,8 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
     private ProfileLayoutDefinition _layout;
     private SurfaceNode? _surface;
     private IReadOnlyDictionary<string, ComponentVisualStyle>? _componentVisuals;
+    private IdentityPresentationPlan? _identityPresentation;
+    private ProfileToolsPresentationPlan? _toolsPresentation;
     private ProfilePaperPlan? _paper;
     private readonly VariableWrap _paperTags = new(6);
     private readonly ContentControl _profileTools = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -296,6 +298,8 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
         }
         var previousLayout = _layout;
         var previousVisuals = _componentVisuals;
+        var previousIdentity = _identityPresentation;
+        var previousTools = _toolsPresentation;
         var previousSurface = _surface;
         if (Preview is null) _hasPreviewMedia = false;
         if (Preview is not null) _inspectorHost.Visibility = Visibility.Collapsed;
@@ -305,7 +309,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
         // header. A real layout change still forces identity geometry through UpdateProfileHeader.
         UpdateProfileHeader(forceIdentity: Preview is null);
         _media.RefreshLayout();
-        if (Preview is null || previousLayout != _layout || previousVisuals != _componentVisuals || !ReferenceEquals(previousSurface, _surface))
+        if (Preview is null || previousLayout != _layout || previousVisuals != _componentVisuals || previousIdentity != _identityPresentation || previousTools != _toolsPresentation || !ReferenceEquals(previousSurface, _surface))
         {
             QueueModulesRefresh();
         }
@@ -393,6 +397,8 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
         _layout = plan.Layout;
         _surface = plan.Surface;
         _componentVisuals = plan.Visuals;
+        _identityPresentation = plan.Identity;
+        _toolsPresentation = plan.Tools;
         ApplyPaper(plan.Paper);
         _backdrop.Plan = ResolvePresentation(PresentationSlots.ProfileBackdrop, Context).PlanAs<BackdropPlan>();
         _backdrop.AmbientImagePath = Preview is not null && _hasPreviewMedia ? _previewCover?.Path : _vm.CoverSource?.Path;
@@ -434,12 +440,18 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
 
         var previousLayout = _layout;
         var previousVisuals = _componentVisuals;
+        var previousIdentity = _identityPresentation;
+        var previousTools = _toolsPresentation;
+        var previousIndependentTools = IndependentTools;
+        var previousIndependentTags = IndependentTags;
         var plan = ResolvePresentation(PresentationSlots.ProfileLayout, Context).PlanAs<ProfileLayoutPlan>();
         _layout = plan.Layout;
         _surface = plan.Surface;
         _componentVisuals = plan.Visuals;
+        _identityPresentation = plan.Identity;
+        _toolsPresentation = plan.Tools;
         ApplyPaper(plan.Paper);
-        if (IndependentTags) TagCapsules.Update(_paperTags, _vm.AssignedTags);
+        if (IndependentTags) TagCapsules.Update(_paperTags, _vm.AssignedTags, style: _componentVisuals?.GetValueOrDefault("tagChip"));
         if (Preview is null)
             _vm.SetRecentMediaModuleVisible(
                 _layout.Modules.Any(module => module.Id == ProfileLayoutModuleId.RecentMedia && module.Visible)
@@ -452,6 +464,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
             Context).PlanAs<FramePlan>();
         var identityAlignment = _layout.IdentityAlignment;
         var figureSource = ResolveFigureSource();
+        _figureView.ApplyPresentation(plan.Figure);
         _figureView.SetSource(figureSource);
         _profileHeader.Apply(new ProfileHeaderViewState(
             _layout,
@@ -466,8 +479,11 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
             BannerPoster: Preview is not null && _hasPreviewMedia ? _previewBannerImage : ImageRef.FromPath(_vm.BannerPosterPath, 1600),
              IndependentModules: _surface?.Modular == true, BannerArtwork: plan.BannerArtwork,
             BannerAuthority: Services.Runtime.MediaResources,
-            BannerPrimaryMediaId: Preview is not null && _hasPreviewMedia ? Context.Profile?.Sources?.BannerMediaId : _vm.BannerMediaId, Paper: _paper is not null),
-            rebuildIdentity: forceIdentity || previousLayout != _layout || previousVisuals != _componentVisuals);
+            BannerPrimaryMediaId: Preview is not null && _hasPreviewMedia ? Context.Profile?.Sources?.BannerMediaId : _vm.BannerMediaId, Paper: _paper is not null, FigurePresentation: plan.Figure,
+            BannerAperture: plan.BannerAperture, TagStyle: plan.Visuals?.GetValueOrDefault("tagChip")),
+            rebuildIdentity: forceIdentity || previousLayout != _layout || previousVisuals != _componentVisuals
+                || previousIdentity != _identityPresentation || previousTools != _toolsPresentation
+                || previousIndependentTools != IndependentTools || previousIndependentTags != IndependentTags);
         SetHeaderActive(IsActive);
     }
 
@@ -506,16 +522,18 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
 
     private FrameworkElement Identity(ProfileLayoutIdentityAlignment alignment)
     {
-        var actions = new VariableWrap(
-            8,
-            UI.Button(UI.T("Common.Back", "Back"), null, ButtonKind.Ghost, "icon.action.back", _vm.GoBackCommand),
-            UI.Button(UI.T("Profile.Edit", "Edit details"), () => Services.RunUserAction(EditDetailsAsync(), "ProfileSurface.EditDetailsAsync", UI.T("Profile.EditFailed", "Profile details could not be saved.")), ButtonKind.Secondary, "icon.action.edit"),
-            UI.Button(UI.T("Profile.PrivateNote", "Private note"), () => Services.RunUserAction(EditPrivateNoteAsync(), "ProfileSurface.EditPrivateNoteAsync", "Private note could not be saved."), ButtonKind.Secondary, "icon.action.note"),
-            UI.Button(UI.T("Profile.AddMedia", "Add media"), () => Services.RunUserAction(AddMediaAsync(), "ProfileSurface.AddMediaAsync", UI.T("Profile.AddMediaFailed", "Media could not be added.")), ButtonKind.Primary, "icon.media.add"),
-            UI.Button(UI.T("Profile.OpenFolder", "Open folder"), null, ButtonKind.Ghost, "icon.action.open-folder", _vm.OpenProfileFolderCommand));
+        var buttons = new Dictionary<string, Button>(StringComparer.Ordinal)
+        {
+            ["back"] = UI.Button(UI.T("Common.Back", "Back"), null, ButtonKind.Ghost, "icon.action.back", _vm.GoBackCommand),
+            ["edit"] = UI.Button(UI.T("Profile.Edit", "Edit details"), () => Services.RunUserAction(EditDetailsAsync(), "ProfileSurface.EditDetailsAsync", UI.T("Profile.EditFailed", "Profile details could not be saved.")), ButtonKind.Secondary, "icon.action.edit"),
+            ["private-note"] = UI.Button(UI.T("Profile.PrivateNote", "Private note"), () => Services.RunUserAction(EditPrivateNoteAsync(), "ProfileSurface.EditPrivateNoteAsync", "Private note could not be saved."), ButtonKind.Secondary, "icon.action.note"),
+            ["add-media"] = UI.Button(UI.T("Profile.AddMedia", "Add media"), () => Services.RunUserAction(AddMediaAsync(), "ProfileSurface.AddMediaAsync", UI.T("Profile.AddMediaFailed", "Media could not be added.")), ButtonKind.Primary, "icon.media.add"),
+            ["open-folder"] = UI.Button(UI.T("Profile.OpenFolder", "Open folder"), null, ButtonKind.Ghost, "icon.action.open-folder", _vm.OpenProfileFolderCommand),
+        };
         if (_layout.Modules.Any(module => module.Id == ProfileLayoutModuleId.Media && module.Visible)
             && (_surface is null || _surface.HasRegion("media") || _surface.Narrow?.HasRegion("media") == true))
-            actions.Children.Add(UI.Button(UI.T("Profile.JumpToMedia", "Go to Media"), BringMediaIntoView, ButtonKind.Ghost, "icon.navigation.gallery"));
+            buttons["jump-media"] = UI.Button(UI.T("Profile.JumpToMedia", "Go to Media"), BringMediaIntoView, ButtonKind.Ghost, "icon.navigation.gallery");
+        var actions = ProfileIdentityView.ArrangeTools(_toolsPresentation, buttons);
         var statusText = _vm.HasError
             ? _vm.ErrorMessage
             : _vm.FolderStatusMessage ?? _vm.RenameStatusMessage;
@@ -534,7 +552,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
             _vm.DisplayName, _vm.CategoryName, _vm.Tags, _vm.Rating, _vm.IsFavorite, alignment,
             actions: IndependentTools ? null : actions,
             status: IndependentTools ? null : status, assignedTags: _vm.AssignedTags,
-            showTags: !IndependentTags && (_layout.Id != "portrait" || (string.IsNullOrWhiteSpace(_vm.BannerVideoPath) && string.IsNullOrWhiteSpace(_vm.BannerPosterPath))), paper: _paper is not null, visuals: _componentVisuals);
+            showTags: !IndependentTags && (_layout.Id != "portrait" || (string.IsNullOrWhiteSpace(_vm.BannerVideoPath) && string.IsNullOrWhiteSpace(_vm.BannerPosterPath))), paper: _paper is not null, visuals: _componentVisuals, presentation: _identityPresentation);
     }
     private void QueueModulesRefresh() => QueueModulesRefresh(force: true);
 

@@ -108,10 +108,16 @@ public sealed class ProfileManifestWriter
             throw new JsonException("UNKNOWN manifest must have a positive UnknownSequence.");
         }
 
-        if (manifest.BannerEntries.Any(entry => entry.MediaId == Guid.Empty || entry.SortOrder < 0
-            || entry.Origin is not ("INITIAL" or "ADDED"))
-            || manifest.BannerEntries.Select(entry => entry.MediaId).Distinct().Count() != manifest.BannerEntries.Count)
-            throw new JsonException("Invalid Banner collection projection.");
+        var banners = manifest.BannerEntries;
+        HashSet<Guid>? bannerIds = banners.Count > 1 ? new(banners.Count) : null;
+        for (var i = 0; i < banners.Count; i++)
+        {
+            var entry = banners[i];
+            if (entry.MediaId == Guid.Empty || entry.SortOrder < 0
+                || entry.Origin is not ("INITIAL" or "ADDED")
+                || (bannerIds is not null && !bannerIds.Add(entry.MediaId)))
+                throw new JsonException("Invalid Banner collection projection.");
+        }
         if (manifest.Kind == ProfileKind.Unknown && manifest.BannerEntries.Count != 0)
             throw new JsonException("UNKNOWN manifest cannot contain Banners.");
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Neuterradise.App.Faces;
 
 namespace Neuterradise.App.SystemServices.Database.Writes;
@@ -40,42 +41,17 @@ public sealed class FaceWrites
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken)
             .ConfigureAwait(false);
         await using var transaction = CatalogTransaction.Begin(connection);
-        foreach (var detection in detections)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            await PersistDetectionInTransactionAsync(transaction, detection, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task PersistDetectionInTransactionAsync(CatalogTransaction transaction,
-        FaceDetectionPersistence detection, CancellationToken cancellationToken)
-    {
-
-        if (detection.SuggestedIdentityId is Guid suggestedIdentityId)
-        {
-            await EnsureActiveIdentityAsync(transaction, suggestedIdentityId, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        if (detection.ConfirmedIdentityId is Guid confirmedIdentityId)
-        {
-            await EnsureActiveIdentityAsync(transaction, confirmedIdentityId, cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        var existing = await ReadDetectionAsync(transaction, detection, cancellationToken)
-            .ConfigureAwait(false);
-        if (existing is not null)
-        {
-            EnsureSameDetection(existing, detection);
-            await ReconcileSuggestionEvidenceAsync(transaction, existing, detection, cancellationToken)
-                .ConfigureAwait(false);
-            return;
-        }
-
-        var now = DbTime.Format(_timeProvider.GetUtcNow());
+        await using var read = transaction.CreateCommand(
+            """
+            SELECT face_id, bounding_box_json, embedding, embedding_space_key,
+                   suggested_identity_id, confirmed_identity_id, confidence, decision_state,
+                   sampled_timestamp_ms, suggested_candidates_json, row_version
+            FROM face_detections
+            WHERE media_id = $assetId
+              AND detection_key = $detectionKey
+              AND model_id = $modelId
+              AND model_version = $modelVersion;
+            """);
         await using var insert = transaction.CreateCommand(
             """
             INSERT INTO face_detections(
@@ -91,6 +67,44 @@ public sealed class FaceWrites
                 $modelId, $modelVersion, $sampledTimestampMs,
                 $suggestedCandidatesJson, $now, $now);
             """);
+        foreach (var detection in detections)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await PersistDetectionInTransactionAsync(transaction, read, insert, detection, cancellationToken)
+                .ConfigureAwait(false);
+        }
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task PersistDetectionInTransactionAsync(CatalogTransaction transaction,
+        SqliteCommand read, SqliteCommand insert,
+        FaceDetectionPersistence detection, CancellationToken cancellationToken)
+    {
+
+        if (detection.SuggestedIdentityId is Guid suggestedIdentityId)
+        {
+            await EnsureActiveIdentityAsync(transaction, suggestedIdentityId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (detection.ConfirmedIdentityId is Guid confirmedIdentityId)
+        {
+            await EnsureActiveIdentityAsync(transaction, confirmedIdentityId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        var existing = await ReadDetectionAsync(read, detection, cancellationToken)
+            .ConfigureAwait(false);
+        if (existing is not null)
+        {
+            EnsureSameDetection(existing, detection);
+            await ReconcileSuggestionEvidenceAsync(transaction, existing, detection, cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
+        var now = DbTime.Format(_timeProvider.GetUtcNow());
+        insert.Parameters.Clear();
         insert.Parameters.AddWithValue("$faceId", DbGuid.Format(detection.FaceId));
         insert.Parameters.AddWithValue("$assetId", DbGuid.Format(detection.MediaId));
         insert.Parameters.AddWithValue("$detectionKey", detection.DetectionKey);
@@ -190,21 +204,11 @@ public sealed class FaceWrites
     }
 
     private static async Task<DetectionRow?> ReadDetectionAsync(
-        CatalogTransaction transaction,
+        SqliteCommand command,
         FaceDetectionPersistence detection,
         CancellationToken cancellationToken)
     {
-        await using var command = transaction.CreateCommand(
-            """
-            SELECT face_id, bounding_box_json, embedding, embedding_space_key,
-                   suggested_identity_id, confirmed_identity_id, confidence, decision_state,
-                   sampled_timestamp_ms, suggested_candidates_json, row_version
-            FROM face_detections
-            WHERE media_id = $assetId
-              AND detection_key = $detectionKey
-              AND model_id = $modelId
-              AND model_version = $modelVersion;
-            """);
+        command.Parameters.Clear();
         command.Parameters.AddWithValue("$assetId", DbGuid.Format(detection.MediaId));
         command.Parameters.AddWithValue("$detectionKey", detection.DetectionKey);
         command.Parameters.AddWithValue("$modelId", detection.ModelId);

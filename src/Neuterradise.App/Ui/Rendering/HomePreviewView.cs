@@ -95,6 +95,7 @@ public sealed class HomePreviewView : Grid
                 ? _data.BannerTransform
                 : _data?.CoverTransform ?? MediaTransformState.Default,
             PlaceholderToken = "surface2",
+            Aperture = _spotlight.Aperture,
             Height = _compact ? 138 : 260,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             IsHitTestVisible = false,
@@ -240,7 +241,7 @@ public sealed class HomePreviewView : Grid
         if (_spotlight.Composition == "marquee")
             return HomeSurface.BuildMarquee(_spotlight.Marquee, data.Name,
                 string.Join(" \u00b7 ", new[] { data.Category, data.TextFor(SemanticSlots.ProfileMediaCount) }
-                    .Where(static value => !string.IsNullOrWhiteSpace(value))), true);
+                    .Where(static value => !string.IsNullOrWhiteSpace(value))), true, visuals: _spotlight.Visuals);
         var name = UI.Text(data.Name, _compact ? "micro" : _spotlight.Composition == "editorial" ? "section-title" : "body-strong",
             onArtwork ? "onHeroPrimary" : "textPrimary", 2);
         var meta = UI.Text(
@@ -252,6 +253,15 @@ public sealed class HomePreviewView : Grid
                 ? UI.Text(data.Overview, "caption",
                     onArtwork ? "onHeroSecondary" : "textSecondary", 2)
                 : null;
+        void ApplyText(TextBlock? block, string component, string role, string fallback, double max)
+        {
+            if (block is not null && _spotlight.Visuals?.GetValueOrDefault(component) is { } style)
+                ThemeRuntime.Current.ApplyType(block, role, style.TextColor ?? fallback,
+                    style.TextSize is { } size ? Math.Min(size, max) : null, style.TextWeight, style.FontRole);
+        }
+        ApplyText(name, "name", _compact ? "micro" : "section-title", onArtwork ? "onHeroPrimary" : "textPrimary", _compact ? 14 : 64);
+        ApplyText(meta, "metadata", "micro", onArtwork ? "onHeroSecondary" : "textSecondary", _compact ? 12 : 24);
+        ApplyText(overview, "overview", "caption", onArtwork ? "onHeroSecondary" : "textSecondary", 24);
         var details = _spotlight.Composition switch
         {
             "cinema" => UI.V(4, name),
@@ -316,7 +326,8 @@ public sealed class HomePreviewView : Grid
             _ => rail.Id.Replace('-', ' '),
         };
 
-        var row = UI.H((_compact ? 3 : 6) * (rail.Style == "cover-only" ? rail.CoverScale : 1));
+        var row = UI.H(rail.Gap is { } gap ? gap * (_compact ? .3 : .6)
+            : (_compact ? 3 : 6) * (rail.Style == "cover-only" ? rail.CoverScale : 1));
         var count = Math.Clamp(rail.MaxItems, 1, _compact ? 3 : 4);
         for (var index = 0; index < count; index++)
         {
@@ -338,7 +349,7 @@ public sealed class HomePreviewView : Grid
         var width = rail.Style is "strip" or "compact" ? 156d : 98d;
         if (rail.Style == "cover-only") width *= rail.CoverScale;
         var height = rail.Style == "cover-only" ? width : rail.Style is "strip" or "compact" ? 72d : 138d;
-        var tile = new HomeProfileTile(rail.Style, width, height);
+        var tile = new HomeProfileTile(rail.Style, width, height, plan: rail);
         tile.Bind(data.ProfileId, data.Name, data.Cover?.Path, data.TextFor(SemanticSlots.ProfileMediaCount), data.IsFavorite);
         if (data.Frame is { } frame) tile.Apply(frame, data.Appearance, data.CoverTransform);
         if (!_compact) return tile;

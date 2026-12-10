@@ -311,35 +311,46 @@ public static class ModelRenderContainer
     {
         var kind = h.Chunks[index].Kind;
         if (kind == "RGBA8") return;
-        var mesh = h.Meshes.First(m => kind == "VERTICES" ? m.VertexChunk == index : m.IndexChunk == index);
         if (kind == "INDICES")
         {
+            var mesh = h.Meshes.First(m => m.IndexChunk == index);
             for (var offset = 0; offset < bytes.Length; offset += 4)
                 if (BinaryPrimitives.ReadUInt32LittleEndian(bytes[offset..]) >= mesh.Vertices) throw Invalid("index value");
             return;
         }
-        for (var offset = 0; offset < bytes.Length; offset += 4)
-        {
-            var value = BinaryPrimitives.ReadSingleLittleEndian(bytes[offset..]);
-            if (!float.IsFinite(value) || Math.Abs(value) > 1_000_000_000) throw Invalid("vertex value");
-            var field = offset / 4 % 12;
-            if (field < 3 && (value < h.Minimum[field] - 0.001f || value > h.Maximum[field] + 0.001f))
-                throw Invalid("vertex bounds");
-            if ((field is >= 3 and <= 5 or >= 8 and <= 10) && Math.Abs(value) > 1.001f)
-                throw Invalid("direction component");
-            if (field == 11 && value is not (-1 or 1)) throw Invalid("tangent handedness");
-        }
         for (var offset = 0; offset < bytes.Length; offset += VertexStride)
         {
-            var n = new System.Numerics.Vector3(BinaryPrimitives.ReadSingleLittleEndian(bytes[(offset + 12)..]),
-                BinaryPrimitives.ReadSingleLittleEndian(bytes[(offset + 16)..]),
-                BinaryPrimitives.ReadSingleLittleEndian(bytes[(offset + 20)..]));
-            var t = new System.Numerics.Vector3(BinaryPrimitives.ReadSingleLittleEndian(bytes[(offset + 32)..]),
-                BinaryPrimitives.ReadSingleLittleEndian(bytes[(offset + 36)..]),
-                BinaryPrimitives.ReadSingleLittleEndian(bytes[(offset + 40)..]));
+            var vertex = bytes.Slice(offset, VertexStride);
+            for (var field = 0; field < 3; field++)
+            {
+                var value = ReadVertexScalar(vertex[(field * 4)..]);
+                if (value < h.Minimum[field] - 0.001f || value > h.Maximum[field] + 0.001f)
+                    throw Invalid("vertex bounds");
+            }
+            var n = new System.Numerics.Vector3(ReadDirection(vertex[12..]),
+                ReadDirection(vertex[16..]), ReadDirection(vertex[20..]));
+            _ = ReadVertexScalar(vertex[24..]);
+            _ = ReadVertexScalar(vertex[28..]);
+            var t = new System.Numerics.Vector3(ReadDirection(vertex[32..]),
+                ReadDirection(vertex[36..]), ReadDirection(vertex[40..]));
+            if (ReadVertexScalar(vertex[44..]) is not (-1 or 1)) throw Invalid("tangent handedness");
             if (Math.Abs(n.LengthSquared() - 1) > 0.01f || Math.Abs(t.LengthSquared() - 1) > 0.01f
                 || Math.Abs(System.Numerics.Vector3.Dot(n, t)) > 0.01f) throw Invalid("tangent frame");
         }
+    }
+
+    private static float ReadVertexScalar(ReadOnlySpan<byte> bytes)
+    {
+        var value = BinaryPrimitives.ReadSingleLittleEndian(bytes);
+        if (!float.IsFinite(value) || Math.Abs(value) > 1_000_000_000) throw Invalid("vertex value");
+        return value;
+    }
+
+    private static float ReadDirection(ReadOnlySpan<byte> bytes)
+    {
+        var value = ReadVertexScalar(bytes);
+        if (Math.Abs(value) > 1.001f) throw Invalid("direction component");
+        return value;
     }
 
     private static void Floats(float[]? values, int count, bool unit = false)

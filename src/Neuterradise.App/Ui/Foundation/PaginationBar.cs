@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Neuterradise.App.Presentation;
 
 namespace Neuterradise.App.Ui;
 
@@ -26,6 +27,10 @@ public sealed class PaginationBar : IDisposable
     private bool _syncing;
     private bool _compact;
     private bool _overlayStyle;
+    private PagerPresentationPlan? _presentation;
+    private DropdownPresentationPlan? _dropdown;
+    private readonly FrameworkElement _left;
+    private double _width;
 
     public PaginationBar(
         INotifyPropertyChanged source,
@@ -65,6 +70,7 @@ public sealed class PaginationBar : IDisposable
             _rangeText.Align(vertical: VerticalAlignment.Center),
             UI.Text(UI.T("Pager.PageSize", "Per page"), "caption", "textMuted").Align(vertical: VerticalAlignment.Center),
             _pageSize);
+        _left = left;
         left.VerticalAlignment = VerticalAlignment.Center;
         _navigation.VerticalAlignment = VerticalAlignment.Center;
         left.SizeChanged += (_, _) =>
@@ -76,35 +82,60 @@ public sealed class PaginationBar : IDisposable
             left.At(0, 0),
             _navigation.At(0, 1),
             _balancer.Align(HorizontalAlignment.Right, VerticalAlignment.Center).At(0, 2));
-        View.SizeChanged += (_, args) =>
-        {
-            var narrow = args.NewSize.Width < 800;
-            left.At(0, 0, columnSpan: narrow ? 3 : 1);
-            _navigation.At(narrow ? 1 : 0, narrow ? 0 : 1, columnSpan: narrow ? 3 : 1);
-            left.HorizontalAlignment = narrow ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-            _navigation.HorizontalAlignment = HorizontalAlignment.Center;
-            _balancer.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-            if (!narrow) _balancer.Width = left.ActualWidth;
-            var compact = args.NewSize.Width < 450;
-            if (_compact != compact)
-            {
-                _compact = compact;
-                Refresh();
-            }
-        };
+        View.SizeChanged += (_, args) => Layout(args.NewSize.Width);
         _source.PropertyChanged += OnChanged;
         Refresh();
     }
 
+    private void Layout(double width)
+    {
+        _width = width;
+        var left = _left;
+        var narrow = width < 800 || _presentation is { } p
+            && (p.Alignment != "center" || width < p.CompactWidth() + 2 * Math.Max(150, left.ActualWidth));
+        left.At(0, 0, columnSpan: narrow ? 3 : 1);
+        _navigation.At(narrow ? 1 : 0, narrow ? 0 : 1, columnSpan: narrow ? 3 : 1);
+        left.HorizontalAlignment = narrow ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        _navigation.HorizontalAlignment = _presentation?.Alignment switch
+        {
+            "left" => HorizontalAlignment.Left,
+            "right" => HorizontalAlignment.Right,
+            _ => HorizontalAlignment.Center,
+        };
+        _balancer.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        if (!narrow) _balancer.Width = left.ActualWidth;
+        var compact = width < (_presentation?.CompactWidth() ?? 450);
+        if (_compact != compact)
+        {
+            _compact = compact;
+            Refresh();
+        }
+    }
+
     public FrameworkElement View { get; }
 
-    public void SetOverlayStyle(bool overlay)
+    public void ApplyPresentation(PagerPresentationPlan? presentation, DropdownPresentationPlan? dropdown, bool overlay)
     {
-        if (_overlayStyle == overlay) return;
+        if (_presentation == presentation && _dropdown == dropdown && _overlayStyle == overlay) return;
+        var previousDropdown = _dropdown;
+        var previousOverlay = _overlayStyle;
+        _presentation = presentation;
+        _dropdown = dropdown;
         _overlayStyle = overlay;
-        if (overlay) UI.StyleOverlayControl(_pageSize);
-        else ThemeRuntime.Current.TrackControlFamily(_pageSize, "input");
+        if (previousOverlay && previousDropdown is null && (dropdown is not null || !overlay))
+            UI.ClearOverlayControl(_pageSize);
+        if (previousDropdown is not null)
+            ThemeRuntime.Current.RefreshRegisteredControl(_pageSize);
+        if (dropdown is not null && previousDropdown is null)
+            ThemeRuntime.Current.TrackControlFamily(_pageSize, "input", dropdown: () => _dropdown);
+        else if (dropdown is null && (previousDropdown is not null || previousOverlay != overlay))
+        {
+            if (overlay) UI.StyleOverlayControl(_pageSize);
+            else ThemeRuntime.Current.TrackControlFamily(_pageSize, "input");
+        }
+        _navigation.Spacing = _pageNumbers.Spacing = presentation?.Gap ?? 4;
         RebuildNavigationShell();
+        if (_width > 0) Layout(_width);
         Refresh();
     }
 
@@ -142,7 +173,7 @@ public sealed class PaginationBar : IDisposable
             if (value == 0)
             {
                 var ellipsis = UI.Text("…", "control");
-                ellipsis.Width = 28;
+                ellipsis.Width = _presentation?.ButtonSize ?? 28;
                 ellipsis.TextAlignment = TextAlignment.Center;
                 ellipsis.HorizontalAlignment = HorizontalAlignment.Center;
                 ellipsis.VerticalAlignment = VerticalAlignment.Center;
@@ -156,18 +187,21 @@ public sealed class PaginationBar : IDisposable
                     _compact ? UI.F("Customize.MediaPage", "{0} / {1}", current, total)
                         : current.ToString(System.Globalization.CultureInfo.CurrentCulture),
                     "control",
-                    "textOnAccent");
+                    _presentation?.SelectedForeground ?? "textOnAccent");
+                if (_presentation?.Style?.FontSize is { } fontSize)
+                    ThemeRuntime.Current.ApplyType(selectedText, "control", _presentation.SelectedForeground ?? "textOnAccent",
+                        Math.Min(fontSize, _presentation.ButtonSize - 6));
                 selectedText.TextAlignment = TextAlignment.Center;
                 selectedText.HorizontalAlignment = HorizontalAlignment.Center;
                 selectedText.VerticalAlignment = VerticalAlignment.Center;
                 _pageNumbers.Children.Add(new Border
                 {
                     Child = selectedText,
-                    MinWidth = 28,
+                    MinWidth = _presentation?.ButtonSize ?? 28,
                     Padding = new Thickness(5, 0, 5, 0),
-                    Height = 28,
-                    CornerRadius = new CornerRadius(8),
-                    Background = ThemeRuntime.Current.Brush(_overlayStyle ? "#FFDB2B8D" : "accent"),
+                    Height = _presentation?.ButtonSize ?? 28,
+                    CornerRadius = new CornerRadius(_presentation?.Style?.Radius ?? 8),
+                    Background = ThemeRuntime.Current.Brush(_presentation?.Style?.SelectedFill ?? (_overlayStyle ? "#FFDB2B8D" : "accent")),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center,
                 });
@@ -200,11 +234,18 @@ public sealed class PaginationBar : IDisposable
     private Button PageButton(string text, string tooltip, Func<int> page)
     {
         var button = UI.Button(text, () => _goToPage(page()), ButtonKind.Ghost);
-        if (_overlayStyle) UI.StyleOverlayControl(button);
-        button.MinWidth = 28;
-        button.Height = 28;
-        button.MinHeight = 28;
-        button.Padding = new Thickness(4, 0, 4, 0);
+        if (_presentation?.Style is { } style)
+        {
+            ThemeRuntime.Current.SetButtonScope(button, style);
+            ThemeRuntime.Current.TrackControlFamily(button, "button", neutral: false, compact: true, kind: ButtonKind.Ghost);
+            ThemeRuntime.Current.RefreshButtonContent(button);
+        }
+        else if (_overlayStyle) UI.StyleOverlayControl(button);
+        button.MinWidth = _presentation?.ButtonSize ?? 28;
+        button.Height = _presentation?.ButtonSize ?? 28;
+        button.MinHeight = _presentation?.ButtonSize ?? 28;
+        button.Padding = new Thickness(_presentation?.Style?.HorizontalPadding ?? 4, _presentation?.Style?.VerticalPadding ?? 0,
+            _presentation?.Style?.HorizontalPadding ?? 4, _presentation?.Style?.VerticalPadding ?? 0);
         button.VerticalAlignment = VerticalAlignment.Center;
         ToolTipService.SetToolTip(button, tooltip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, tooltip);

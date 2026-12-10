@@ -38,11 +38,47 @@ public static class SurfaceComposer
     private static FrameworkElement? Compose(SurfaceNode node, Func<string, FrameworkElement?> semantic, double width, double? canvasDesignWidth = null)
     {
         var content = ComposeCore(node, semantic, width, canvasDesignWidth);
-        if (content is null || node.ButtonStyle is not { } style) return content;
+        if (content is null) return null;
+        if (node.Chrome is null && node.ButtonStyle is null) return content;
         var scope = new Border { Child = content };
-        ThemeRuntime.Current.SetButtonScope(scope, style);
+        if (node.ButtonStyle is { } style) ThemeRuntime.Current.SetButtonScope(scope, style);
+        if (node.Chrome is { } chrome)
+        {
+            scope.CornerRadius = new CornerRadius(chrome.Radius ?? 0);
+            scope.BorderThickness = new Thickness(chrome.BorderWidth ?? 0);
+            scope.HorizontalAlignment = chrome.Horizontal switch
+            {
+                "left" => HorizontalAlignment.Left, "center" => HorizontalAlignment.Center,
+                "right" => HorizontalAlignment.Right, _ => HorizontalAlignment.Stretch,
+            };
+            scope.VerticalAlignment = chrome.Vertical switch
+            {
+                "top" => VerticalAlignment.Top, "center" => VerticalAlignment.Center,
+                "bottom" => VerticalAlignment.Bottom, _ => VerticalAlignment.Stretch,
+            };
+            scope.MaxWidth = chrome.MaxWidth ?? double.PositiveInfinity;
+            scope.MinHeight = chrome.MinHeight ?? 0;
+            scope.Opacity = chrome.Opacity ?? 1;
+            if (chrome.Fill is not null || chrome.Border is not null)
+                ThemeRuntime.Current.TrackThemeElement(scope, border =>
+                {
+                    var theme = ThemeRuntime.Current;
+                    if (chrome.Fill is { } fill) border.Background = theme.ScopedBrush(border, fill);
+                    if (chrome.Border is { } edge) border.BorderBrush = theme.ScopedBrush(border, edge);
+                });
+            if (chrome.Clip)
+                scope.SizeChanged += (_, args) =>
+                {
+                    if (scope.Clip is not Microsoft.UI.Xaml.Media.RectangleGeometry geometry)
+                        scope.Clip = geometry = new Microsoft.UI.Xaml.Media.RectangleGeometry();
+                    geometry.Rect = new Rect(0, 0, args.NewSize.Width, args.NewSize.Height);
+                };
+            if (!ContainsSemantic(node)) scope.IsHitTestVisible = false;
+        }
         return scope;
     }
+
+    private static bool ContainsSemantic(SurfaceNode node) => node.Semantic is not null || node.Children.Any(ContainsSemantic);
 
     private static FrameworkElement? ComposeCore(SurfaceNode node, Func<string, FrameworkElement?> semantic, double width, double? canvasDesignWidth = null)
     {
@@ -64,7 +100,7 @@ public static class SurfaceComposer
         if (node.Kind is "image" or "shape")
         {
             FrameworkElement visual = node.Kind == "image"
-                ? new SkImageView { Source = ImageRef.FromPath(node.AssetPath, 1600), PlaceholderToken = "transparent" }
+                ? new SkImageView { Source = ImageRef.FromPath(node.AssetPath, 1600), PlaceholderToken = "transparent", Aperture = node.Aperture }
                 : new Border { Background = ThemeRuntime.Current.Brush(node.Fill ?? "transparent") };
             visual.Opacity = node.Opacity;
             visual.IsHitTestVisible = false;
@@ -129,10 +165,12 @@ public static class SurfaceComposer
         if (node.Kind == "overlay")
         {
             var grid = new Grid();
-            foreach (var child in children) grid.Children.Add(child);
+            if (cells.Any(cell => cell.Plan.Chrome?.Order is not null))
+                foreach (var cell in cells.OrderBy(cell => cell.Plan.Chrome?.Order ?? cell.Index)) grid.Children.Add(cell.View!);
+            else foreach (var child in children) grid.Children.Add(child);
             return node.Padding > 0 ? new Border { Child = grid, Padding = new Thickness(node.Padding) } : grid;
         }
-        var stack = UI.V(node.Spacing, children);
+        Panel stack = node.Chrome?.Orientation == "wrap" ? new VariableWrap(node.Spacing, children) : UI.V(node.Spacing, children);
         return node.Kind == "panel" ? UI.Surface(stack, Material.Raised, 12, node.Padding)
             : node.Padding > 0 ? new Border { Child = stack, Padding = new Thickness(node.Padding) } : stack;
     }

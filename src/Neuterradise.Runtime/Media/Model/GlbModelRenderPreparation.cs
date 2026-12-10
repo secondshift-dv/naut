@@ -34,6 +34,8 @@ public sealed partial class GlbThumbnailPreviewAdapter
         private readonly List<ModelRenderTexture> _preparedTextures = [];
         private readonly Dictionary<(int, bool, bool, bool, int, int, int, int), int> _textureIds = [];
         private long _preparedBytes, _preparedTextureBytes, _preparedVertices, _preparedIndices;
+        private static readonly float[] SrgbByteToLinear =
+            Enumerable.Range(0, 256).Select(static value => ToLinear(value / 255f)).ToArray();
 
         public (ModelRenderHeader, IReadOnlyList<ReadOnlyMemory<byte>>) Prepare(string hash, CancellationToken ct)
         {
@@ -195,8 +197,9 @@ public sealed partial class GlbThumbnailPreviewAdapter
                         for (var dy = 0; dy < 2; dy++) for (var dx = 0; dx < 2; dx++)
                         {
                             var at = (Math.Min(height-1,y*2+dy)*width+Math.Min(width-1,x*2+dx))*4;
-                            var value = new Vector4(pixels[at]/255f,pixels[at+1]/255f,pixels[at+2]/255f,pixels[at+3]/255f);
-                            if (srgb) value = new(ToLinear(value.X),ToLinear(value.Y),ToLinear(value.Z),value.W);
+                            var value = srgb
+                                ? new Vector4(SrgbByteToLinear[pixels[at]], SrgbByteToLinear[pixels[at+1]], SrgbByteToLinear[pixels[at+2]], pixels[at+3]/255f)
+                                : new Vector4(pixels[at]/255f,pixels[at+1]/255f,pixels[at+2]/255f,pixels[at+3]/255f);
                             if (alphaWeighted) value = new(value.X * value.W, value.Y * value.W, value.Z * value.W, value.W);
                             sum += value;
                         }

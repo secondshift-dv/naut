@@ -29,7 +29,9 @@ public sealed class EditorialGridLayout(double minimumWidth, double cardHeight, 
         context.LayoutState = state;
         state.Realized.Clear();
         var window = context.RealizationRect;
-        for (var index = 0; index < context.ItemCount; index++)
+        var firstRow = double.IsFinite(window.Top) && stride > 0
+            ? (int)Math.Clamp(Math.Ceiling((window.Top - cardHeight) / stride), 0, context.ItemCount / columns) : 0;
+        for (var index = firstRow * columns; index < context.ItemCount; index++)
         {
             var rowCount = Math.Min(columns, context.ItemCount - index / columns * columns);
             var remaining = Math.Max(0, width - (rowCount * unit + spacing * (rowCount - 1)));
@@ -43,7 +45,8 @@ public sealed class EditorialGridLayout(double minimumWidth, double cardHeight, 
             var x = inset + index % columns * (unit + spacing);
             var y = index / columns * stride;
             var bounds = new Rect(x, y, unit, cardHeight);
-            if (bounds.Bottom < window.Top || bounds.Top > window.Bottom) continue;
+            if (bounds.Top > window.Bottom) break;
+            if (bounds.Bottom < window.Top) continue;
             var element = context.GetOrCreateElementAt(index);
             element.Measure(new Size(bounds.Width, bounds.Height));
             state.Realized.Add((element, bounds));

@@ -53,6 +53,19 @@ public sealed class GalleryReads
         )
         """;
 
+    // Indexed per-Profile counts avoid grouping the entire catalog for a single Profile lookup.
+    private const string OwnedCountSql = """
+        (SELECT COUNT(*)
+         FROM profile_media pa JOIN media a ON pa.media_id = a.media_id
+         WHERE pa.profile_id = p.profile_id AND pa.relation_type = 'OWNER'
+           AND pa.publication_import_unit_id IS NULL AND a.state = 'ACTIVE')
+        """;
+
+    private const string RelatedCountSql = """
+        ((SELECT COUNT(*) FROM related_profile_summary WHERE profile_id_low = p.profile_id AND rank_score > 0)
+         + (SELECT COUNT(*) FROM related_profile_summary WHERE profile_id_high = p.profile_id AND rank_score > 0))
+        """;
+
     public async Task<GalleryPage> GetGalleryPageAsync(
         GalleryQuery? query = null,
         CancellationToken cancellationToken = default)
@@ -179,14 +192,12 @@ public sealed class GalleryReads
 
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            WITH {OwnedCountCte},
-                 {RelatedCountCte}
             SELECT p.profile_id, p.kind, p.display_name, p.unknown_sequence,
                    p.profile_storage_token, p.category_id, c.name AS category_name,
                    p.rating, p.is_favorite, p.cover_media_id, banner_prepared.media_id AS banner_media_id,
                    p.created_at_ms, p.updated_at_ms, p.row_version,
-                   COALESCE(oc.active_owned_count, 0) AS active_owned_count,
-                   COALESCE(rc.related_count, 0) AS related_count,
+                   {OwnedCountSql} AS active_owned_count,
+                   {RelatedCountSql} AS related_count,
                    pa_app.overrides_json,
                    cover_asset.sha256 AS cover_fingerprint,
                    banner_prepared.sha256 AS banner_fingerprint,
@@ -195,8 +206,6 @@ public sealed class GalleryReads
                    banner_prepared.media_asset_id AS banner_media_asset_id,
                    p.overview
             FROM profiles p
-            LEFT JOIN owned_counts oc ON oc.profile_id = p.profile_id
-            LEFT JOIN related_counts rc ON rc.profile_id = p.profile_id
             LEFT JOIN categories c ON p.category_id = c.category_id
             LEFT JOIN profile_appearance pa_app ON p.profile_id = pa_app.profile_id
             LEFT JOIN media cover_asset ON cover_asset.media_id = p.cover_media_id

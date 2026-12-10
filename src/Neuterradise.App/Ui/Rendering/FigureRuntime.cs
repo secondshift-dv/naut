@@ -508,6 +508,7 @@ public sealed class FigureRuntime : IDisposable
                 if (message == FigureNative.CancelMode) { viewport.EndGesture(); return IntPtr.Zero; }
                 if (message == FigureNative.LeftUp) { viewport.EndGesture(); return IntPtr.Zero; }
                 if (message == FigureNative.LeftDoubleClick) { viewport.ResetCamera(); return IntPtr.Zero; }
+                if (message == FigureNative.ContextMenu && viewport.RequestContext()) return IntPtr.Zero;
             }
         }
         catch (Exception exception)
@@ -577,6 +578,8 @@ public sealed class FigureViewportLease : IDisposable
 
     public FigureCamera Camera { get; private set; } = new();
     public event Action? CameraChanged;
+    internal Func<bool>? ContextRequested { get; set; }
+    internal bool RequestContext() => ContextRequested?.Invoke() == true;
 
     internal FigureViewportLease(FigureRuntime runtime, ContentControl host, IntPtr parent)
     {

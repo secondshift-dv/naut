@@ -214,7 +214,20 @@ public sealed partial class PresentationCompiler
                 context.Color(phoneSpec, "bezel", "#FF100D18"),
                 context.Color(phoneSpec, "rim", "token:borderStrong"));
         }
-        return new ThemePlan(theme, material, artwork, ImportDropzoneArtwork: dropzone, InspectorPhone: phone);
+        InspectorPresentationPlan? inspector = null;
+        if (Contract5Object(spec, context, "inspector", "previewFraction", "previewMin", "previewMax",
+            "background", "border", "previewFill", "previewBorder", "previewRadius") is { } inspectorSpec)
+        {
+            if (phone is not null) context.Error("inspector", "Standard Inspector styling cannot be combined with the phone shell.");
+            string? Color(string key) => inspectorSpec.TryGetProperty(key, out _) ? context.Color(inspectorSpec, key, "token:surface1") : null;
+            var min = context.Number(inspectorSpec, "previewMin", 64, 48, 140);
+            var max = context.Number(inspectorSpec, "previewMax", 220, 100, 280);
+            if (max < min) context.Error("inspector.previewMax", "Preview maximum must not be below minimum.");
+            inspector = new(context.Number(inspectorSpec, "previewFraction", .30, .15, .4), min, max,
+                Color("background"), Color("border"), Color("previewFill"), Color("previewBorder"),
+                inspectorSpec.TryGetProperty("previewRadius", out _) ? context.Number(inspectorSpec, "previewRadius", 10, 0, 48) : null);
+        }
+        return new ThemePlan(theme, material, artwork, ImportDropzoneArtwork: dropzone, InspectorPhone: phone) { Inspector = inspector };
     }
 
     // ---------------------------------------------------------------- backdrop / environment
@@ -358,7 +371,15 @@ public sealed partial class PresentationCompiler
                         ? context.Enum(rail, "motion", ["static", "reel"], "static") : "static",
                     ReelSpeed = context.ContractVersion >= 4
                         ? context.Number(rail, "reelSpeed", 24, 8, 60) : 24,
+                    Aperture = ReadAperture(rail, context),
+                    Visuals = ReadComponentVisuals(rail, context, media: false, textOnly: ["name", "count"], nameMaxSize: 20),
+                    Gap = rail.TryGetProperty("gap", out _) ? context.Number(rail, "gap", 10, 0, 48) : null,
                 };
+                if (plan.Gap is not null && context.ContractVersion < 5)
+                    context.Error("rails.gap", "Authored rail gap requires Contract 5.");
+                if ((plan.Aperture is not null || plan.Visuals is not null || plan.Gap is not null)
+                    && plan.Id is not ("recent" or "favorites" or "profiles"))
+                    context.Error("rails", "Aperture, captions and gap are supported on Profile rails only.");
                 if (plan.Motion == "reel" && (plan.Id != "favorites" || plan.Style != "cover-only"))
                     context.Error("rails.motion", "Reel motion requires the cover-only Favorites rail.");
                 rails.Add(plan);
@@ -390,7 +411,11 @@ public sealed partial class PresentationCompiler
         context.Number(spec, "scrimStrength", 0.65, 0.3, 1),
         CompileArtwork(spec, context, "artwork"), ReadIdentityPlacement(spec, context),
         CompileSurface(spec, context, DefinitionKinds.SpotlightStyle))
-        { Marquee = ReadMarquee(spec, context) };
+        {
+            Marquee = ReadMarquee(spec, context),
+            Visuals = ReadComponentVisuals(spec, context, media: false, textOnly: ["name", "metadata", "overview"]),
+            Aperture = ReadAperture(spec, context),
+        };
 
     private static MarqueePlan ReadMarquee(JsonElement spec, SpecContext context)
     {
@@ -483,6 +508,16 @@ public sealed partial class PresentationCompiler
                     context.Color(authored, "actionHoverText", "#FFFFC5EA"));
             }
         }
+        GalleryResponsivePlan? responsive = null;
+        if (Contract5Object(spec, context, "responsive", "referenceWidth", "narrowWidth", "narrowMaxColumns") is { } responsiveSpec)
+        {
+            if (primitive is not (CollectionPrimitives.Grid or CollectionPrimitives.UniformGrid or CollectionPrimitives.AdaptiveWall or CollectionPrimitives.Shelves))
+                context.Error("responsive", "Responsive column geometry requires a grid or shelf.");
+            var columns = context.Number(responsiveSpec, "narrowMaxColumns", 2, 1, 16);
+            if (columns != Math.Truncate(columns)) context.Error("responsive.narrowMaxColumns", "Expected an integer.");
+            responsive = new(context.Number(responsiveSpec, "referenceWidth", 1200, 800, 1920),
+                context.Number(responsiveSpec, "narrowWidth", 760, 320, 1200), (int)columns);
+        }
         return new GalleryLayoutPlan(
             primitive,
             context.Number(spec, "itemMinWidth", 220, 120, 640),
@@ -492,7 +527,12 @@ public sealed partial class PresentationCompiler
             context.Number(spec, "rowHeight", 72, 48, 320),
             (int)context.Number(spec, "maxColumns", 12, 1, 16),
             context.Enum(spec, "toolbar", ["standard", "feed", "catalog", "drawer"], "standard"),
-            pattern, scene);
+            pattern, scene)
+        {
+            Responsive = responsive,
+            Dropdowns = ReadDropdowns(spec, context, ["category", "tag", "order", "minRating", "maxRating", "profileKind", "pageSize"]),
+            Pager = ReadPager(spec, context),
+        };
     }
 
     private static ProfileLayoutPlan? CompileProfileLayout(JsonElement spec, SpecContext context)
@@ -544,8 +584,17 @@ public sealed partial class PresentationCompiler
             var scene = CompileSurface(spec, context, DefinitionKinds.ProfileLayout);
             if (paper is not null && scene is not { Modular: true })
                 context.Error("paper", "Paper surfaces require a modular scene.");
+            var tools = ReadProfileTools(spec, context);
+            if (context.ContractVersion >= 5 && scene?.Narrow is { } narrow && scene.HasRegion("profile-tools") != narrow.HasRegion("profile-tools"))
+                context.Error("tools", "Both arrangements must retain the same independent Profile Tools region.");
             return new(layout, scene, CompileArtwork(spec, context, "bannerArtwork"), paper)
-            { Visuals = ReadComponentVisuals(spec, context, media: false) };
+            {
+                Visuals = ReadComponentVisuals(spec, context, media: false),
+                Figure = ReadFigurePresentation(spec, context),
+                Identity = ReadIdentityPresentation(spec, context),
+                BannerAperture = ReadAperture(spec, context, "bannerAperture"),
+                Tools = tools,
+            };
         }
         if (spec.TryGetProperty("preset", out var preset) && preset.ValueKind == JsonValueKind.String)
         {
@@ -617,6 +666,20 @@ public sealed partial class PresentationCompiler
             && (context.ContractVersion < 4 || decorativeHeart.ValueKind is not (JsonValueKind.True or JsonValueKind.False)))
             context.Error("showDecorativeHeart", "Expected a boolean on a Contract 4 Media Layout.");
 
+        string? artworkOverlayPath = null;
+        string? artworkOverlayIdentity = null;
+        if (spec.TryGetProperty("artworkOverlay", out var overlaySpec))
+        {
+            if (context.ContractVersion < 5 || overlaySpec.ValueKind != JsonValueKind.String)
+                context.Error("artworkOverlay", "Media artwork overlay requires a Contract 5 Image asset id.");
+            else
+            {
+                var overlay = overlaySpec.GetString()!;
+                artworkOverlayPath = context.Asset(overlay, PackAssetKind.Image, "artworkOverlay");
+                artworkOverlayIdentity = $"media-overlay:{context.Manifest.PackId}:{context.ContentHash}:{overlay}";
+            }
+        }
+
         return new ProfileMediaLayoutPlan(new MediaLayoutDefinition(
             layoutId,
             context.Definition.Name,
@@ -654,6 +717,11 @@ public sealed partial class PresentationCompiler
             {
                 Visuals = ReadComponentVisuals(spec, context, media: true),
                 ShowDecorativeHeart = context.Bool(spec, "showDecorativeHeart", true),
+                Aperture = ReadAperture(spec, context),
+                ArtworkOverlayPath = artworkOverlayPath,
+                ArtworkOverlayIdentity = artworkOverlayIdentity,
+                Dropdowns = ReadDropdowns(spec, context, ["relation", "order", "pageSize"]),
+                Pager = ReadPager(spec, context),
             },
             browse, collection);
     }
@@ -672,7 +740,7 @@ public sealed partial class PresentationCompiler
                 ? context.Asset(overlayAsset.GetString()!, PackAssetKind.Image, "overlayAsset") : null;
             var inset = spec.TryGetProperty("coverInset", out _)
                 ? (double?)context.Number(spec, "coverInset", 0.2, 0, 0.4) : null;
-            return new FramePlan(builtIn, artwork, inset);
+            return new FramePlan(builtIn, artwork, inset) { Aperture = ReadAperture(spec, context) };
         }
 
         var family = context.Enum(spec, "family", Enum.GetNames<CoverFrameFamily>(), nameof(CoverFrameFamily.Minimal));
@@ -703,7 +771,7 @@ public sealed partial class PresentationCompiler
             1000);
         var coverInset = spec.TryGetProperty("coverInset", out _)
             ? (double?)context.Number(spec, "coverInset", 0.2, 0, 0.4) : null;
-        return new FramePlan(definition, overlay, coverInset);
+        return new FramePlan(definition, overlay, coverInset) { Aperture = ReadAperture(spec, context) };
     }
 
     // ---------------------------------------------------------------- cards
@@ -872,7 +940,8 @@ public sealed partial class PresentationCompiler
                 node.TryGetProperty("cornerRadius", out _) ? context.Radius(node, "cornerRadius") : null,
                 context.Enum(node, "shape", ["rect", "circle", "cover-shape"], "rect"),
                 context.Bool(node, "ambient", false),
-                context.Enum(node, "fallback", ["identity", "none"], "identity")),
+                context.Enum(node, "fallback", ["identity", "none"], "identity"))
+            { Aperture = ReadAperture(node, context) },
             "frame" => new FrameNode(layout, context.Number(node, "size", 96, 32, 320)),
             "badge" => new BadgeNode(layout,
                 context.Slot(node, "slot", at),

@@ -21,7 +21,7 @@ internal static class DetailLayout
             VerticalAlignment = VerticalAlignment.Top,
         };
         var label = UI.Text(title, "body-strong");
-        if (style is not null) theme.ApplyType(label, "body-strong", style.TextColor, style.TextSize);
+        if (style is not null) theme.ApplyType(label, "body-strong", style.TextColor, style.TextSize, style.TextWeight, style.FontRole);
         var text = UI.V(2, label,
             string.IsNullOrWhiteSpace(description) ? null : UI.WrappedText(description, "caption", "textSecondary"));
         text.VerticalAlignment = string.IsNullOrWhiteSpace(description)

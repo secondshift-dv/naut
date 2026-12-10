@@ -246,6 +246,76 @@ public sealed class IconView : SKCanvasElement
     }
 }
 
+internal sealed class MediaApertureClip : IDisposable
+{
+    private SKPath? _path;
+    private SKRect _bounds;
+    private MediaAperturePlan? _plan;
+    private readonly ViewImageRequest _maskRequest = new();
+    private ImageLease? _maskLease;
+    private SKImage? _mask;
+    private SKPaint? _maskPaint;
+
+    public void PrepareMask(MediaAperturePlan plan, Action invalidate)
+    {
+        if (!plan.HasMask || plan.MaskPath is not { } path || _mask is not null || _maskRequest.IsPending) return;
+        _maskRequest.Start(plan.MaskIdentity, path, 512, lease =>
+        {
+            if (lease.Image is not SKImage image) return false;
+            _maskLease = lease;
+            _mask = image;
+            invalidate();
+            return true;
+        });
+    }
+
+    public bool Begin(SKCanvas canvas, SKRect bounds, MediaAperturePlan plan)
+    {
+        if (plan.HasMask && _mask is null) return false;
+        Apply(canvas, bounds, plan);
+        if (plan.HasMask) canvas.SaveLayer(plan.ContentBounds(bounds), null);
+        return true;
+    }
+
+    public void End(SKCanvas canvas, SKRect bounds, MediaAperturePlan plan)
+    {
+        if (!plan.HasMask || _mask is null) return;
+        DrawAlphaMask(canvas, _mask, plan.ContentBounds(bounds), _maskPaint ??= new SKPaint { BlendMode = SKBlendMode.DstIn });
+        canvas.Restore();
+    }
+
+    internal static void DrawAlphaMask(SKCanvas canvas, SKImage mask, SKRect bounds, SKPaint paint) =>
+        canvas.DrawImage(mask, bounds, new SKSamplingOptions(SKFilterMode.Linear), paint);
+
+    public void Apply(SKCanvas canvas, SKRect bounds, MediaAperturePlan plan) =>
+        canvas.ClipPath(GetPath(bounds, plan), antialias: true);
+
+    internal SKPath GetPath(SKRect bounds, MediaAperturePlan plan)
+    {
+        if (_path is null || _bounds != bounds || _plan != plan)
+        {
+            _path?.Dispose();
+            _path = plan.CreatePath(bounds);
+            _bounds = bounds;
+            _plan = plan;
+        }
+        return _path;
+    }
+
+    public void Dispose()
+    {
+        _path?.Dispose();
+        _path = null;
+        _plan = null;
+        _maskRequest.Cancel();
+        _mask = null;
+        _maskLease?.Dispose();
+        _maskLease = null;
+        _maskPaint?.Dispose();
+        _maskPaint = null;
+    }
+}
+
 internal sealed class ViewImageRequest
 {
     private CancellationTokenSource? _pending;
@@ -308,6 +378,28 @@ public sealed class SkImageView : SKCanvasElement
     private MediaTransformState _transform = MediaTransformState.Default;
     private double _cornerRadius;
     private bool _circle;
+    private MediaAperturePlan? _aperture;
+    private MediaApertureClip? _apertureClip;
+    public MediaAperturePlan? Aperture
+    {
+        get => _aperture;
+        set
+        {
+            if (_aperture == value) return;
+            _aperture = value;
+            _apertureClip?.Dispose();
+            _apertureClip = null;
+            PrepareAperture();
+            Invalidate();
+        }
+    }
+
+    private void PrepareAperture()
+    {
+        if (IsLoaded && Aperture is { HasMask: true } plan)
+            (_apertureClip ??= new MediaApertureClip()).PrepareMask(plan, Invalidate);
+    }
+
     private readonly ViewImageRequest _imageRequest = new();
     private double _blur;
     private string _placeholderToken = "surface3";
@@ -315,11 +407,13 @@ public sealed class SkImageView : SKCanvasElement
     public SkImageView()
     {
         IsHitTestVisible = false;
-        Loaded += (_, _) => EnsureImage();
+        Loaded += (_, _) => { PrepareAperture(); EnsureImage(); };
         Unloaded += (_, _) =>
         {
             ReleaseImage();
             SetAnimationFrame(null);
+            _apertureClip?.Dispose();
+            _apertureClip = null;
         };
     }
 
@@ -466,7 +560,16 @@ public sealed class SkImageView : SKCanvasElement
         }
 
         canvas.Save();
-        if (_circle)
+        var aperture = Aperture;
+        if (aperture is not null)
+        {
+            if (!(_apertureClip ??= new MediaApertureClip()).Begin(canvas, rect, aperture))
+            {
+                canvas.Restore();
+                return;
+            }
+        }
+        else if (_circle)
         {
             using var circle = new SKPath();
             circle.AddOval(rect);
@@ -482,6 +585,7 @@ public sealed class SkImageView : SKCanvasElement
         {
             if (_placeholderToken == "transparent")
             {
+                if (aperture is not null) _apertureClip!.End(canvas, rect, aperture);
                 canvas.Restore();
                 return;
             }
@@ -491,6 +595,7 @@ public sealed class SkImageView : SKCanvasElement
                 null, SKShaderTileMode.Clamp);
             using var paint = new SKPaint { Shader = shader };
             canvas.DrawRect(rect, paint);
+            if (aperture is not null) _apertureClip!.End(canvas, rect, aperture);
             canvas.Restore();
             return;
         }
@@ -514,6 +619,7 @@ public sealed class SkImageView : SKCanvasElement
             canvas.Restore();
         }
 
+        if (aperture is not null) _apertureClip!.End(canvas, rect, aperture);
         canvas.Restore();
     }
 }
@@ -540,6 +646,35 @@ public sealed class CoverFrameView : SKCanvasElement
     private SKImage? _overlay;
     private ImageLease? _overlayLease;
     private readonly ViewImageRequest _overlayRequest = new();
+    private MediaAperturePlan? _apertureOverride;
+    private MediaApertureClip? _coverApertureClip;
+    private MediaAperturePlan? EffectiveAperture => _apertureOverride ?? _plan?.Aperture;
+
+    public MediaAperturePlan? ApertureOverride
+    {
+        get => _apertureOverride;
+        set
+        {
+            if (_apertureOverride == value) return;
+            _apertureOverride = value;
+            RetireCoverAperture();
+            PrepareCoverAperture();
+            Invalidate();
+        }
+    }
+
+    private void RetireCoverAperture()
+    {
+        _coverApertureClip?.Dispose();
+        _coverApertureClip = null;
+    }
+
+    private void PrepareCoverAperture()
+    {
+        if (IsLoaded && EffectiveAperture is { HasMask: true } plan)
+            (_coverApertureClip ??= new MediaApertureClip()).PrepareMask(plan, Invalidate);
+    }
+
     private bool _showPlaceholderPerson = true;
 
     public bool ShowPlaceholderPerson
@@ -556,8 +691,8 @@ public sealed class CoverFrameView : SKCanvasElement
     public CoverFrameView()
     {
         IsHitTestVisible = false;
-        Loaded += (_, _) => { UpdateAnimation(); EnsureCover(); EnsureOverlay(); };
-        Unloaded += (_, _) => { SetAnimationEligible(false); ReleaseCover(); ReleaseOverlay(); };
+        Loaded += (_, _) => { UpdateAnimation(); EnsureCover(); EnsureOverlay(); PrepareCoverAperture(); };
+        Unloaded += (_, _) => { SetAnimationEligible(false); ReleaseCover(); ReleaseOverlay(); RetireCoverAperture(); };
     }
 
     public ImageRef? Source
@@ -594,9 +729,16 @@ public sealed class CoverFrameView : SKCanvasElement
         set
         {
             if (Equals(_plan, value)) return;
+            var previousAperture = EffectiveAperture;
             _plan = value;
+            if (previousAperture != EffectiveAperture)
+            {
+                RetireCoverAperture();
+                PrepareCoverAperture();
+            }
             ReleaseOverlay();
             EnsureOverlay();
+            Invalidate();
         }
     }
 
@@ -820,9 +962,11 @@ public sealed class CoverFrameView : SKCanvasElement
         var cy = (float)area.Height / 2;
         var coverRect = new SKRect(cx - (size / 2) + inset, cy - (size / 2) + inset, cx + (size / 2) - inset, cy + (size / 2) - inset);
         var shape = appearance.Shape;
-        using var shapePath = ShapePath(shape, coverRect);
+        var aperture = EffectiveAperture;
+        using var legacyPath = aperture is null ? ShapePath(shape, coverRect) : null;
+        var shapePath = legacyPath ?? (_coverApertureClip ??= new MediaApertureClip()).GetPath(coverRect, aperture!);
 
-        if (appearance.CoverShadow)
+        if (appearance.CoverShadow && aperture?.HasMask != true)
         {
             using var shadow = new SKPaint
             {
@@ -834,14 +978,17 @@ public sealed class CoverFrameView : SKCanvasElement
         }
 
         canvas.Save();
-        canvas.ClipPath(shapePath, antialias: true);
-        if (_cover is { } cover)
+        var drawCover = true;
+        if (aperture is not null)
+            drawCover = (_coverApertureClip ??= new MediaApertureClip()).Begin(canvas, coverRect, aperture);
+        else canvas.ClipPath(shapePath, antialias: true);
+        if (drawCover && _cover is { } cover)
         {
             var placement = _transform.Place(cover.Width, cover.Height, coverRect.Width, coverRect.Height);
             var destination = SKRect.Create(coverRect.Left + (float)placement.TranslateX, coverRect.Top + (float)placement.TranslateY, (float)placement.Width, (float)placement.Height);
             canvas.DrawImage(cover, destination, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         }
-        else
+        else if (drawCover)
         {
             using var shader = SKShader.CreateLinearGradient(new SKPoint(coverRect.Left, coverRect.Top), new SKPoint(coverRect.Right, coverRect.Bottom),
                 [SkiaColor.Token("surface3"), SkiaColor.Token("accentSecondary", 0.6)], null, SKShaderTileMode.Clamp);
@@ -855,6 +1002,7 @@ public sealed class CoverFrameView : SKCanvasElement
             }
         }
 
+        if (drawCover && aperture is not null) _coverApertureClip!.End(canvas, coverRect, aperture);
         canvas.Restore();
 
         if (!hasFrame)

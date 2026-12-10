@@ -282,9 +282,11 @@ public sealed partial class CustomizationCenter
                 model?.IsFavorite ?? _subject?.Detail.IsFavorite ?? false,
                 layout.IdentityAlignment, assignedTags: _subject?.Detail.AssignedTags,
                 showTags: layout.Id != "portrait" || string.IsNullOrWhiteSpace(_bannerVideoPath),
-                visuals: profilePlan.Visuals);
+                actions: ProfileIdentityView.PreviewTools(profilePlan.Tools, layout.Modules.Any(module => module.Id == ProfileLayoutModuleId.Media && module.Visible)),
+                visuals: profilePlan.Visuals, presentation: profilePlan.Identity);
         }
 
+        _profilePreviewFigure.ApplyPresentation(_figureEditorOpen ? null : profilePlan.Figure);
         var figurePreview = UpdateFigurePreviewSource();
         _profilePreviewHeader.Apply(new ProfileHeaderViewState(
             layout,
@@ -299,7 +301,8 @@ public sealed partial class CustomizationCenter
             BannerArtwork: profilePlan.BannerArtwork,
             BannerAuthority: !_figureEditorOpen && profilePlan.BannerArtwork?.Layers.Any(layer => layer.Kind == "banner") == true
                 ? _services.Runtime.MediaResources : null,
-            BannerPrimaryMediaId: _session.ProfileWorking?.Sources?.BannerMediaId));
+            BannerPrimaryMediaId: _session.ProfileWorking?.Sources?.BannerMediaId, FigurePresentation: _figureEditorOpen ? null : profilePlan.Figure,
+            BannerAperture: profilePlan.BannerAperture, TagStyle: profilePlan.Visuals?.GetValueOrDefault("tagChip")));
         _profilePreviewHeader.SetActive(true);
         AttachFraming(_profilePreviewHeader.CoverFramingSurface, false);
         AttachFraming(_profilePreviewHeader.BannerFramingSurface, true);

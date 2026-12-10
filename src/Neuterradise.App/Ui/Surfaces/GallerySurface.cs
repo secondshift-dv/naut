@@ -148,7 +148,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         _layout = layoutDefinition.PlanAs<GalleryLayoutPlan>();
         _layoutPackId = layoutDefinition.Ref.PackId;
         UpdateScene(layoutDefinition.ContentIdentity);
-        _pager?.SetOverlayStyle(_layout.Scene?.ViewportArtwork is not null);
+        _pager?.ApplyPresentation(_layout.Pager, _layout.Dropdowns?.GetValueOrDefault("pageSize"), _layout.Scene?.ViewportArtwork is not null);
         ApplyPadding();
         _measurePinboardByCardAspect = layoutDefinition.Origin == PackOrigin.BuiltIn
             && layoutDefinition.Ref.DefinitionId == "builtin.neuterradise.gallery.pinboard";
@@ -215,15 +215,8 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         var viewportWidth = Math.Max(180, _field.ActualWidth > 0 ? _field.ActualWidth : _root.ActualWidth);
         var viewportHeight = Math.Max(240, _field.ActualHeight > 0 ? _field.ActualHeight : 540);
         var availableWidth = Math.Max(120, viewportWidth - (2 * UI.PagePadding(viewportWidth)) - 12);
-        var preferredWidth = Math.Min(availableWidth, Math.Clamp(_layout.ItemMinWidth, 120, _layout.ItemMaxWidth));
-        var columns = Math.Max(1, (int)Math.Floor((availableWidth + _layout.Spacing) / (preferredWidth + _layout.Spacing)));
+        var (columns, width) = _layout.GridGeometry(availableWidth, _vm.Cards.Count);
         var fixedSlot = _layout.Scene?.FixedSlot == true;
-        if (fixedSlot && _layout.Scene is { CompactColumns: > 0 } fixedScene && columns < _layout.MaxColumns)
-            columns = Math.Min(columns, fixedScene.CompactColumns);
-        columns = Math.Min(columns, Math.Max(1, _layout.MaxColumns));
-        if (!fixedSlot && _layout.HeightPattern is null && _layout.Primitive is not (CollectionPrimitives.SingleColumn or CollectionPrimitives.List or CollectionPrimitives.Carousel))
-            columns = Math.Min(columns, Math.Max(1, _vm.Cards.Count));
-        var width = Math.Min(_layout.ItemMaxWidth, (availableWidth - ((columns - 1) * _layout.Spacing)) / columns);
         if (_layout.Primitive == CollectionPrimitives.Carousel)
         {
             width = Math.Min(_layout.ItemMaxWidth, Math.Max(120, viewportWidth * 0.6));
@@ -234,20 +227,21 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         var rowHeight = (fixedSlot ? requestedHeight :
             Math.Min(Math.Max(120, requestedHeight), Math.Max(160, viewportHeight * 0.52))) + VisibleCardActionHeight;
 
+        var columnLimit = _layout.Responsive is not null ? columns : _layout.MaxColumns;
         Layout layout = fixedSlot ? Repeaters.Grid(width, rowHeight, _layout.Spacing, columns) : _layout.Primitive switch
         {
             // Uno Skia's LinedFlowLayout does not reliably realize this Gallery yet.
             // Preserve the curated semantic choices on the proven virtualized hosts.
-            CollectionPrimitives.AdaptiveWall => Repeaters.Grid(width, rowHeight, _layout.Spacing, _layout.MaxColumns),
+            CollectionPrimitives.AdaptiveWall => Repeaters.Grid(width, rowHeight, _layout.Spacing, columnLimit),
             CollectionPrimitives.Shelves => Repeaters.Grid(
-                Math.Max(width, _layout.ItemMinWidth),
+                width,
                 rowHeight,
                 _layout.Spacing,
-                _layout.MaxColumns),
+                columnLimit),
             CollectionPrimitives.SingleColumn => Repeaters.Stack(false, _layout.Spacing),
             CollectionPrimitives.List => Repeaters.Stack(false, _layout.Spacing),
             CollectionPrimitives.Carousel => Repeaters.Stack(true, _layout.Spacing),
-            _ => Repeaters.Grid(width, rowHeight, _layout.Spacing, _layout.MaxColumns),
+            _ => Repeaters.Grid(width, rowHeight, _layout.Spacing, columnLimit),
         };
         if (layout is UniformGridLayout gridLayout)
         {
@@ -258,7 +252,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         _repeater.Width = double.NaN;
         _repeater.HorizontalAlignment = HorizontalAlignment.Stretch;
         if (_layout.Scene?.CardSizing == "intrinsic" || _layout.HeightPattern is not null)
-            _repeater.Layout = new MasonryLayout(_layout.ItemMinWidth, _layout.ItemMaxWidth, _layout.MaxColumns, _layout.Spacing,
+            _repeater.Layout = new MasonryLayout(_layout,
                 index => (_layout.Scene?.CardSizing == "intrinsic" || _measurePinboardByCardAspect) && index < _vm.Cards.Count
                     ? CardFor(_vm.Cards[index]).PlanAs<CardPlan>().Aspect
                     : _layout.HeightPattern is { } pattern ? pattern[index % pattern.Count] : 1, VisibleCardActionHeight);
@@ -417,12 +411,19 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             search.IsSuggestionListOpen = _vm.IsSuggestionFlyoutOpen;
         }, nameof(GalleryViewModel.SearchText), nameof(GalleryViewModel.IsSuggestionFlyoutOpen)));
 
+        void StyleDropdown(ComboBox combo, string key)
+        {
+            if (_layout.Dropdowns?.GetValueOrDefault(key) is { } style)
+                ThemeRuntime.Current.TrackControlFamily(combo, "input", dropdown: () => style);
+        }
+
         ComboBox FacetFilter(bool isCategory)
         {
             var label = isCategory ? UI.T("Gallery.Category", "Category") : UI.T("Gallery.Tag", "Tag");
             var allLabel = isCategory ? UI.T("Gallery.AllCategories", "All categories") : UI.T("Gallery.AllTags", "All tags");
             var options = isCategory ? _vm.Categories : _vm.Tags;
             var combo = new ComboBox { PlaceholderText = label, MinWidth = isCategory ? 140 : 120 };
+            StyleDropdown(combo, isCategory ? "category" : "tag");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(combo, label);
             var synchronizing = false;
             void SyncSelection()
@@ -490,6 +491,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         }, nameof(GalleryViewModel.FavoritesOnly)));
 
         var sort = new ComboBox { ItemsSource = _vm.SortOptions.Select(o => o.DisplayName).ToList(), Width = 148 };
+        StyleDropdown(sort, "order");
         sort.Tip(UI.T("Gallery.Sort", "Sort"));
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sort, UI.T("Gallery.Sort", "Sort"));
         sort.SelectedIndex = Math.Max(0, _vm.SortOptions.ToList().FindIndex(o => o.Order == _vm.SortOrder));
@@ -547,6 +549,8 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
 
         var minRating = RatingFilter(() => _vm.MinRating, value => _vm.MinRating = value, nameof(GalleryViewModel.MinRating));
         var maxRating = RatingFilter(() => _vm.MaxRating, value => _vm.MaxRating = value, nameof(GalleryViewModel.MaxRating));
+        StyleDropdown(minRating, "minRating");
+        StyleDropdown(maxRating, "maxRating");
         var images = FilterToggle(UI.T("Gallery.HasImages", "Images"), () => _vm.HasImages, value => _vm.HasImages = value, nameof(GalleryViewModel.HasImages));
         var videos = FilterToggle(UI.T("Gallery.HasVideos", "Videos"), () => _vm.HasVideos, value => _vm.HasVideos = value, nameof(GalleryViewModel.HasVideos));
         var models = FilterToggle(UI.T("Gallery.HasModels", "3D models"), () => _vm.HasModels, value => _vm.HasModels = value, nameof(GalleryViewModel.HasModels));
@@ -558,6 +562,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             MinWidth = 132,
         };
         profileKind.SelectedIndex = Math.Max(0, _vm.ProfileKindOptions.ToList().FindIndex(option => option.Kind == _vm.ProfileKindFilter));
+        StyleDropdown(profileKind, "profileKind");
         var synchronizingProfileKind = false;
         profileKind.SelectionChanged += (_, _) =>
         {
@@ -692,7 +697,8 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         if (_layout.Scene?.ViewportArtwork is not null)
         {
             foreach (var control in new Control[] { search, sort, favorites, moreFilters, clear })
-                UI.StyleOverlayControl(control);
+                if (!ReferenceEquals(control, sort) || _layout.Dropdowns?.ContainsKey("order") != true)
+                    UI.StyleOverlayControl(control);
         }
         else
         {
@@ -993,7 +999,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
                 && (visual.Plan.UsesBanner || visual.Plan.Hover is "spotlight" or "banner")
                 && visual.BannerMediaHost is { } mediaHost)
             {
-                HoverVideoCoordinator.Shared.Play(mediaHost, item.BannerHoverPath, visual.Data?.BannerTransform);
+                HoverVideoCoordinator.Shared.Play(mediaHost, item.BannerHoverPath, visual.BannerHoverTransform, visual.BannerMediaAperture);
             }
         };
         host.PointerExited += (_, _) =>

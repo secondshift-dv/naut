@@ -76,6 +76,7 @@ public sealed class CardVisual : Grid
     private Grid? _hoverContent;
     private Grid? _restContent;
     private SkImageView? _hoverPoster;
+    private string? _hoverFit;
     private PrimaryBannerEffect? _hoverPrimaryEffect;
     private EffectView? _hoverSceneEffect;
     private Grid? _bannerMediaHost;
@@ -141,6 +142,11 @@ public sealed class CardVisual : Grid
     public CardData? Data { get; private set; }
 
     public Panel? BannerMediaHost => _bannerMediaHost;
+    public MediaAperturePlan? BannerMediaAperture => _bannerMediaHost?.Children.FirstOrDefault() is SkImageView image ? image.Aperture : null;
+    public MediaTransformState? BannerHoverTransform => Data is { } data
+        ? _bannerMediaHost?.Children.FirstOrDefault() is SkImageView { Aperture: not null } image
+            ? data.BannerTransform with { Fit = image.Transform.Fit } : data.BannerTransform
+        : null;
 
     public bool IsSelected
     {
@@ -182,10 +188,11 @@ public sealed class CardVisual : Grid
     {
         if (Data is not { } data || _hoverPoster is null || _bannerMediaHost is null) return;
         _hoverPoster.Source = data.Banner;
-        _hoverPoster.Transform = data.BannerTransform;
+        _hoverPoster.Transform = _hoverPoster.Aperture is not null && _hoverFit is { } fit
+            ? data.BannerTransform with { Fit = fit } : data.BannerTransform;
         _hoverPrimaryEffect?.Update(data.PresentationAppearance);
         _hoverSceneEffect?.Refresh();
-        HoverVideoCoordinator.Shared.Play(_bannerMediaHost, data.BannerHoverPath, data.BannerTransform);
+        HoverVideoCoordinator.Shared.Play(_bannerMediaHost, data.BannerHoverPath, _hoverPoster.Transform, _hoverPoster.Aperture);
     }
 
     private void SetHover(bool hovered)
@@ -364,28 +371,15 @@ public sealed class CardVisual : Grid
                 if (text.OutlineColor is not null || (Plan.Hover == "sheen" && text.OnMedia
                     && text.Slot is SemanticSlots.ProfileName or SemanticSlots.ProfileCategory))
                 {
-                    var outlined = new Grid();
-                    var strokes = new List<TextBlock>(4);
                     var width = text.OutlineColor is null ? 0.9 : text.OutlineWidth;
-                    foreach (var (x, y) in new[] { (-width, 0.0), (width, 0.0), (0.0, -width), (0.0, width) })
-                    {
-                        var stroke = UI.Text(block.Text, text.TypeRole, text.OutlineColor is { } color ? TokenName(color) : "warning", text.MaxLines);
-                        stroke.TextAlignment = block.TextAlignment;
-                        stroke.TextWrapping = block.TextWrapping;
-                        stroke.VerticalAlignment = block.VerticalAlignment;
-                        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(stroke, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
-                        stroke.Opacity = text.OutlineColor is null ? 0.7 : 1;
-                        stroke.IsHitTestVisible = false;
-                        stroke.RenderTransform = new TranslateTransform { X = x, Y = y };
-                        outlined.Children.Add(stroke);
-                        strokes.Add(stroke);
-                    }
+                    var outlined = UI.OutlinedText(block, text.TypeRole,
+                        text.OutlineColor is { } color ? TokenName(color) : "warning", width,
+                        text.OutlineColor is null ? 0.7 : 1, out var strokes);
                     if (text.Slot is { } outlinedSlot)
                         _binders.Add(data =>
                         {
                             foreach (var stroke in strokes) stroke.Text = data.TextFor(outlinedSlot);
                         });
-                    outlined.Children.Add(block);
                     element = outlined;
                 }
                 else if (Plan.Hover == "sheen" && text.OnMedia
@@ -424,6 +418,7 @@ public sealed class CardVisual : Grid
                 {
                     CornerRadiusValue = theme.Tokens.ResolveRadius(image.CornerRadius),
                     Circle = image.Shape == "circle",
+                    Aperture = image.Aperture,
                 };
                 theme.TrackThemeElement(view, imageView => imageView.CornerRadiusValue = ThemeRuntime.Current.Tokens.ResolveRadius(image.CornerRadius));
                 if (image.Ambient)
@@ -434,6 +429,7 @@ public sealed class CardVisual : Grid
                 if (_buildingHover && image.Slot == SemanticSlots.ProfileBanner)
                 {
                     _hoverPoster = view;
+                    _hoverFit = image.Stretch switch { "uniform" => "fit", "fill" => "stretch", _ => "fill" };
                     view.PlaceholderToken = "transparent";
                     _bannerMediaHost = new Grid();
                     _bannerMediaHost.Children.Add(view);

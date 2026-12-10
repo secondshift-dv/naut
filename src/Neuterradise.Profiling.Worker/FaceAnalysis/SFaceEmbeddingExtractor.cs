@@ -17,7 +17,9 @@ public sealed class SFaceEmbeddingExtractor : IFaceEmbeddingAdapter
 
     public const string BaselineEmbeddingSpaceKey = "sface|2021dec|embedding-v1|l2-v1";
 
-    private readonly FaceRecognizerSF _recognizer;
+    private FaceRecognizerSF? _recognizer;
+    private readonly SFaceRecognizerCache? _cache;
+    private bool _reusable = true;
 
     string IFaceEmbeddingAdapter.ModelId => ModelId;
 
@@ -25,11 +27,19 @@ public sealed class SFaceEmbeddingExtractor : IFaceEmbeddingAdapter
 
     bool IFaceEmbeddingAdapter.IsAvailable => true;
 
-    public SFaceEmbeddingExtractor(string modelPath)
+    public SFaceEmbeddingExtractor(string modelPath) : this(modelPath, null) { }
+
+    internal SFaceEmbeddingExtractor(string modelPath, SFaceRecognizerCache? cache)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(modelPath);
+        _cache = cache;
+        _recognizer = cache is null ? CreateVerified(modelPath) : cache.Rent(modelPath);
+    }
+
+    internal static FaceRecognizerSF CreateVerified(string modelPath)
+    {
         var bytes = FaceModelValidator.ReadVerifiedBytes(modelPath, Sha256, "SFace face recognizer");
-        _recognizer = FaceRecognizerSF.Create("onnx", bytes, [], OpenCvSharp.Dnn.Backend.OPENCV, OpenCvSharp.Dnn.Target.CPU);
+        return FaceRecognizerSF.Create("onnx", bytes, [], OpenCvSharp.Dnn.Backend.OPENCV, OpenCvSharp.Dnn.Target.CPU);
     }
 
     public IReadOnlyList<float> ExtractEmbedding(IFaceImage image, FaceDetection detection)
@@ -41,12 +51,26 @@ public sealed class SFaceEmbeddingExtractor : IFaceEmbeddingAdapter
             throw new ArgumentException("SFaceEmbeddingExtractor requires an OpenCvFaceImage.", nameof(image));
         }
 
+        var recognizer = _recognizer ?? throw new ObjectDisposedException(nameof(SFaceEmbeddingExtractor));
+        try
+        {
+            return Extract(recognizer, openCvImage, detection);
+        }
+        catch
+        {
+            _reusable = false;
+            throw;
+        }
+    }
+
+    private static IReadOnlyList<float> Extract(FaceRecognizerSF recognizer, OpenCvFaceImage openCvImage, FaceDetection detection)
+    {
         using var faceBox = BuildFaceRow(detection);
         using var aligned = new Mat();
-        _recognizer.AlignCrop(openCvImage.Mat, faceBox, aligned);
+        recognizer.AlignCrop(openCvImage.Mat, faceBox, aligned);
 
         using var feature = new Mat();
-        _recognizer.Feature(aligned, feature);
+        recognizer.Feature(aligned, feature);
 
         if (feature.Rows != 1 || feature.Cols != EmbeddingValueCount || feature.Total() != EmbeddingValueCount)
         {
@@ -91,7 +115,99 @@ public sealed class SFaceEmbeddingExtractor : IFaceEmbeddingAdapter
 
     public void Dispose()
     {
-        _recognizer.Dispose();
+        var recognizer = Interlocked.Exchange(ref _recognizer, null);
+        if (recognizer is null) return;
+        if (_cache is not null && _reusable) _cache.Return(recognizer);
+        else recognizer.Dispose();
+    }
+}
+
+/// <summary>One idle native recognizer per worker. Each request owns its instance exclusively and
+/// verifies the deployed model again before reuse; failures and prolonged idle retire native state.</summary>
+internal sealed class SFaceRecognizerCache : IDisposable
+{
+    private static readonly TimeSpan IdleLifetime = TimeSpan.FromSeconds(15);
+    private readonly Lock _gate = new();
+    private FaceRecognizerSF? _idle;
+    private Timer? _timer;
+    private long _returnedAt;
+    private bool _disposed;
+
+    public FaceRecognizerSF Rent(string modelPath)
+    {
+        FaceRecognizerSF? cached;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            cached = _idle;
+            _idle = null;
+            _timer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            if (cached is not null && System.Diagnostics.Stopwatch.GetElapsedTime(_returnedAt) >= IdleLifetime)
+            {
+                cached.Dispose();
+                cached = null;
+            }
+        }
+        if (cached is null) return SFaceEmbeddingExtractor.CreateVerified(modelPath);
+        try
+        {
+            FaceModelValidator.ValidateOrThrow(modelPath, SFaceEmbeddingExtractor.Sha256, "SFace face recognizer");
+            return cached;
+        }
+        catch
+        {
+            cached.Dispose();
+            throw;
+        }
+    }
+
+    public void Return(FaceRecognizerSF recognizer)
+    {
+        lock (_gate)
+        {
+            if (!_disposed && _idle is null)
+            {
+                _idle = recognizer;
+                _returnedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+                _timer ??= new Timer(static state => ((SFaceRecognizerCache)state!).Expire(), this,
+                    Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                _timer.Change(IdleLifetime, Timeout.InfiniteTimeSpan);
+                return;
+            }
+        }
+        recognizer.Dispose();
+    }
+
+    private void Expire()
+    {
+        FaceRecognizerSF? retired;
+        lock (_gate)
+        {
+            if (_disposed || _idle is null) return;
+            var remaining = IdleLifetime - System.Diagnostics.Stopwatch.GetElapsedTime(_returnedAt);
+            if (remaining > TimeSpan.Zero)
+            {
+                _timer!.Change(remaining, Timeout.InfiniteTimeSpan);
+                return;
+            }
+            retired = _idle;
+            _idle = null;
+        }
+        retired.Dispose();
+    }
+
+    public void Dispose()
+    {
+        FaceRecognizerSF? retired;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _timer?.Dispose();
+            retired = _idle;
+            _idle = null;
+        }
+        retired?.Dispose();
     }
 }
 

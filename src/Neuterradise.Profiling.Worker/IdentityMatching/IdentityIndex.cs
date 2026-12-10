@@ -124,14 +124,12 @@ public sealed class IdentityIndex
         int maximum)
     {
         return _identities
-            .Select(identity => new
-            {
-                identity.IdentityId,
-                Score = ScoreIdentity(identity, probe) ?? double.NegativeInfinity
-            })
+            .Select(identity => (identity.IdentityId,
+                Score: ScoreIdentity(identity, probe) ?? double.NegativeInfinity))
             .Where(scored => !double.IsNegativeInfinity(scored.Score) && scored.Score >= threshold)
             .OrderByDescending(static scored => scored.Score)
-            .ThenBy(static scored => scored.IdentityId.ToString("D"), StringComparer.Ordinal)
+            // Guid compares the unsigned fields in canonical hexadecimal text order.
+            .ThenBy(static scored => scored.IdentityId)
             .Take(maximum)
             .Select(scored => new IdentityCandidate
             {

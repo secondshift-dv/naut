@@ -25,7 +25,7 @@ public sealed class HoverVideoCoordinator
 
     public static HoverVideoCoordinator Shared => _shared ??= new HoverVideoCoordinator();
 
-    public void Play(Panel host, string? videoPath, MediaTransformState? presentation = null)
+    public void Play(Panel host, string? videoPath, MediaTransformState? presentation = null, MediaAperturePlan? aperture = null)
     {
         if (string.IsNullOrWhiteSpace(videoPath))
         {
@@ -36,6 +36,7 @@ public sealed class HoverVideoCoordinator
         if (ReferenceEquals(_host, host)
             && string.Equals(_path, videoPath, StringComparison.OrdinalIgnoreCase))
         {
+            _surface.Aperture = aperture;
             _surface.SetPresentation(presentation ?? MediaTransformState.Default);
             return;
         }
@@ -54,6 +55,7 @@ public sealed class HoverVideoCoordinator
         _lease = lease;
         _host = host;
         _path = videoPath;
+        _surface.Aperture = aperture;
         _surface.SetPresentation(presentation ?? MediaTransformState.Default);
 
         // Seed source/play intent before the surface enters the visual tree. Then its first Loaded
@@ -94,6 +96,7 @@ public sealed class HoverVideoCoordinator
     private void StopPlayback()
     {
         _surface.Stop();
+        _surface.Aperture = null;
         _path = null;
 
         if (_host is not null)

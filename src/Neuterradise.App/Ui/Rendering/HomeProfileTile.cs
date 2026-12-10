@@ -18,7 +18,7 @@ public sealed class HomeProfileTile : Button
     public Guid ProfileId { get; private set; }
     public int BindingVersion { get; private set; }
 
-    public HomeProfileTile(string style, double width, double height, Action<Guid>? navigate = null)
+    public HomeProfileTile(string style, double width, double height, Action<Guid>? navigate = null, HomeRailPlan? plan = null)
     {
         Width = width;
         Height = height;
@@ -27,11 +27,15 @@ public sealed class HomeProfileTile : Button
         VerticalContentAlignment = VerticalAlignment.Stretch;
         Background = ThemeRuntime.Current.Brush("transparent");
         BorderThickness = new Thickness(0);
+        if (plan?.Visuals?.GetValueOrDefault("name") is { } nameStyle)
+            ThemeRuntime.Current.ApplyType(_name, "control", nameStyle.TextColor, nameStyle.TextSize, nameStyle.TextWeight, nameStyle.FontRole);
+        if (plan?.Visuals?.GetValueOrDefault("count") is { } countStyle)
+            ThemeRuntime.Current.ApplyType(_count, "micro", countStyle.TextColor ?? "textMuted", countStyle.TextSize, countStyle.TextWeight, countStyle.FontRole);
         if (style == "cover-only")
         {
             Padding = new Thickness(0);
             MinWidth = MinHeight = 0;
-            _flatCover = new SkImageView { PlaceholderToken = "surface2", CornerRadiusValue = 5 };
+            _flatCover = new SkImageView { PlaceholderToken = "surface2", CornerRadiusValue = 5, Aperture = plan?.Aperture };
             _flatCover.IsHitTestVisible = false;
             var labelsOnly = UI.V(1, _name, _count);
             _hoverCaption = new Border
@@ -54,7 +58,7 @@ public sealed class HomeProfileTile : Button
             Click += (_, _) => { if (ProfileId != Guid.Empty) navigate?.Invoke(ProfileId); };
             return;
         }
-        _cover = new CoverFrameView { FrameMode = "lite" };
+        _cover = new CoverFrameView { FrameMode = "lite", ApertureOverride = plan?.Aperture };
         _favorite = new IconView("icon.profile.favorite", 12, "warning");
         var portrait = style is "strip" or "compact";
         var size = portrait ? height - 8 : Math.Min(width - 8, height - 48);
