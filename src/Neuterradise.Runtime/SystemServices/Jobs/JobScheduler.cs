@@ -692,7 +692,7 @@ public sealed class JobScheduler : IAsyncDisposable
             or "GenerateBanner" or "GenerateModelMediaAssets" or "FaceAnalysis";
         using var pressure = vaultIo || context.Kind is "TransferOriginal" or "HashMedia"
             ? _governor.EnterImportPressure() : null;
-        using var disk = vaultIo
+        using var disk = vaultIo || context.Kind == Neuterradise.App.Media.VisualFingerprintService.JobKind
             ? await _governor.AcquireImportDiskAsync(_catalog.Paths.Root, null, ct).ConfigureAwait(false) : null;
         if (disk is not null) await disk.YieldAsync(ct).ConfigureAwait(false);
         return await handler.ExecuteAsync(context, ct).ConfigureAwait(false);

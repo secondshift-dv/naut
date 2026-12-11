@@ -176,6 +176,8 @@ public sealed class ProductionRuntimeRegistry : IAsyncDisposable
             registry.Register("GenerateVideoMediaAssets",
                 new GenerateVideoMediaAssetsJobHandler(assetArtifacts));
             registry.Register("GenerateBanner", new GenerateBannerJobHandler(assetArtifacts));
+            registry.Register(Neuterradise.App.Media.VisualFingerprintService.JobKind,
+                new Neuterradise.App.Media.VisualFingerprintJobHandler(context.Catalog, toolResolver));
             registry.Register("GenerateModelMediaAssets", new GenerateModelMediaAssetsJobHandler(assetArtifacts));
             registry.Register(
                 "FaceAnalysis",

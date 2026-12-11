@@ -529,10 +529,10 @@ END;
 
 CREATE TABLE catalog_contract (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    schema_version INTEGER NOT NULL CHECK (schema_version = 4)
+    schema_version INTEGER NOT NULL CHECK (schema_version = 5)
 );
-INSERT INTO catalog_contract(singleton, schema_version) VALUES(1, 4);
-PRAGMA user_version = 4;
+INSERT INTO catalog_contract(singleton, schema_version) VALUES(1, 5);
+PRAGMA user_version = 5;
 
 CREATE TRIGGER trg_media_storage_token_immutable
 BEFORE UPDATE OF media_storage_token ON media
@@ -1418,4 +1418,13 @@ CREATE TABLE canonical_original_health (
     status TEXT NOT NULL CHECK (status IN ('MISSING','CONTENT_MISMATCH')),
     operation_id TEXT NOT NULL REFERENCES storage_operations(operation_id),
     checked_at_ms INTEGER NOT NULL
+);
+
+CREATE TABLE media_visual_fingerprints (
+    media_id TEXT PRIMARY KEY REFERENCES media(media_id) ON DELETE CASCADE,
+    source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+    thumbnail_sha256 TEXT NULL CHECK(thumbnail_sha256 IS NULL OR length(thumbnail_sha256)=64),
+    algorithm_version INTEGER NOT NULL CHECK(algorithm_version > 0),
+    fingerprint BLOB NOT NULL CHECK(length(fingerprint) BETWEEN 8 AND 264),
+    updated_at_ms INTEGER NOT NULL
 );

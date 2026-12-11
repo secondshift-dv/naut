@@ -12,9 +12,7 @@ using Neuterradise.App.Presentation;
 using Neuterradise.App.Profiles;
 using Neuterradise.App.Shell;
 using Neuterradise.App.SystemServices.Resources;
-using Neuterradise.App.SystemServices.Cache;
-using Neuterradise.App.SystemServices.MediaTools;
-using SkiaSharp;
+using Neuterradise.App.Media.Image;
 
 namespace Neuterradise.App.Ui;
 
@@ -505,7 +503,8 @@ public sealed class InspectorPanel : IDisposable
         var image = _preview.Children.OfType<SkImageView>().FirstOrDefault();
         _imageControls.Visibility = _vm.MediaType == MediaType.Image && image is not null
             ? Visibility.Visible : Visibility.Collapsed;
-        var animated = _vm.Info is ImageMediaInfo { IsAnimated: true, Format: "JPEG XL" } && _vm.PreviewFilePath is not null;
+        var animated = _vm.Info is ImageMediaInfo { IsAnimated: true } info
+            && AnimatedImagePlayback.Supports(info.Format) && _vm.PreviewFilePath is not null;
         _animationButton.Visibility = animated ? Visibility.Visible : Visibility.Collapsed;
         _animationButton.IsEnabled = animated && CanPlayAnimation;
         if (_vm.MediaType == MediaType.Image && image is not null)
@@ -522,38 +521,24 @@ public sealed class InspectorPanel : IDisposable
             return;
         }
         if (!CanPlayAnimation || _vm.PreviewFilePath is not { } path
+            || _vm.Info is not ImageMediaInfo { IsAnimated: true } info || !AnimatedImagePlayback.Supports(info.Format)
             || _preview.Children.OfType<SkImageView>().FirstOrDefault() is not { } image)
             return;
 
         var playback = new CancellationTokenSource();
         _animation = playback;
         _animationButton.Content = UI.T("Inspector.StopAnimation", "Stop animation");
-        _services.RunUserAction(PlayAnimationAsync(path, image, playback),
+        _services.RunUserAction(PlayAnimationAsync(path, info.Format, image, playback),
             "Inspector.PlayAnimation", UI.T("Inspector.AnimationUnavailable", "This animation could not be played."));
     }
 
-    private async Task PlayAnimationAsync(string path, SkImageView surface, CancellationTokenSource playback)
+    private async Task PlayAnimationAsync(string path, string format, SkImageView surface, CancellationTokenSource playback)
     {
         var token = playback.Token;
         try
         {
-            JpegXlImage image;
-            using (ResourceGovernor.Shared.EnterForegroundDiskWork())
-                image = await Task.Run(() => JpegXlDecoder.Decode(path, 384, 384, readAnimation: true, token), token);
-            if (!image.Info.Animated || image.Frames.Count < 2)
-                throw new InvalidDataException("JPEG XL did not contain a playable animation.");
-
-            for (uint loop = 0; image.Info.LoopCount == 0 || loop < image.Info.LoopCount; loop++)
-            {
-                foreach (var frame in image.Frames)
-                {
-                    token.ThrowIfCancellationRequested();
-                    using var bitmap = TargetSizeDecoder.CreateRgbaBitmap(image.Width, image.Height, frame.Rgba);
-                    surface.SetAnimationFrame(SKImage.FromBitmap(bitmap));
-                    await Task.Delay(frame.Duration < TimeSpan.FromMilliseconds(20)
-                        ? TimeSpan.FromMilliseconds(20) : frame.Duration, token);
-                }
-            }
+            using var session = await AnimatedImagePlayback.OpenAsync(path, format, 384, token);
+            await session.PlayAsync(surface.SetAnimationFrame, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

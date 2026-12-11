@@ -37,7 +37,7 @@ Direct image intake is intentionally static. More advanced custom frame behavior
 
 ## Manifest contract
 
-The current pack schema is `1` and Naut implements Presentation Contract `4`. Set `minContractVersion` to the lowest contract the definitions require. A minimal manifest contains:
+The current pack schema is `1` and Naut implements Presentation Contract `5`. Set `minContractVersion` to the lowest contract the definitions require. A minimal manifest contains:
 
 - `schemaVersion`, `packId`, `version`, `name`, and `minContractVersion`;
 - optional `author`, `description`, and `license`;
@@ -69,6 +69,24 @@ Replacement preserves the prior generation until catalog publication succeeds. I
 Pack definitions consume the selected Profile Cover and Banner MediaAssets through their composition rules. A layout or theme change does not compile, trim, or transcode media. Fit, crop, and focal placement are rendering choices.
 
 The Profile Figure is an engine-owned use of canonical Model Media and its prepared ModelRender derivative. It is part of the shared identity header, not a Presentation Pack definition kind, slot or body module. Profile layouts may position the identity semantic region, but cannot force a Figure source, replace its renderer, introduce shaders or bypass its exclusive native-viewport/resource policy. Home, Gallery and media cards retain static model thumbnails.
+
+## Animated WebP artwork
+
+Contract 5 supports an explicit animated image asset in modular scenes (Home, Profile, Spotlight and navigation) and Profile Banner / Home Spotlight artwork compositions. Existing Image assets retain their still-image behavior. Declare the asset as:
+
+```json
+{"id":"character-motion","kind":"AnimatedImage","path":"assets/character.webp"}
+```
+
+In the definition, declare `performance` with `continuousAnimation: true`, `maxAnimatedLayers` sufficient for the authored animation layers, and `offscreenPolicy: "suspend"`. Use a decorative leaf in a modular scene or an artwork layer:
+
+```json
+{"type":"animated-image","asset":"character-motion"}
+```
+
+Normal scene position, opacity, aperture and chrome or artwork placement/rotation apply according to the respective composition rules. A scene animated-image leaf cannot contain children or its own keyframe timeline. No changes to existing Gallery Card, Backdrop, Theme, direct frame or direct backdrop intake behavior are required.
+
+Only multi-frame WebP is accepted as AnimatedImage: at most eight assets per pack, 40 MiB per file, 240 frames, 16 MiB source bitmap and 256 MiB cumulative decoded pixel budget per asset. The RIFF extent and padded chunk boundaries must be complete, every declared animation frame must be represented by the codec, and all frames must decode successfully. At runtime the shared image engine admits up to four independent decorative sessions when foreground idle, two during foreground interaction and one during import (unless suspended). The aggregate estimated reservation budget is 96 MiB, with at most two simultaneous decorative decode operations and a maximum 384-pixel display edge. Explicit Media Inspector playback preempts and waits for decorative sessions to drain; other decorations display the first frame until admitted. Reduced Motion, memory pressure, scrolling, inactive surfaces and offscreen artwork suspend playback and restore the still image. Frame delays are bounded to 20-60,000 ms; a monotonic deadline corrects routine timer overshoot without bursting after long stalls. Finite loops return to the still image. JXL remains a Vault/Inspector format; WebM alpha is not supported by the current video pipeline.
 
 ## Repository example
 

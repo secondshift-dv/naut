@@ -12,6 +12,7 @@ internal sealed class ManagedMediaNamingMigration(CatalogDb catalog)
 {
     private const string CompletionKey = "storage.managed_media_names.v1";
     private const string OperationKind = "MEDIA_NAMING_MIGRATION";
+    private const string VisualOrderKind = "VISUAL_MEDIA_ORDER";
     private readonly ManagedPathPlanner _planner = new(catalog.Paths.Root);
     private readonly ManagedFileVerifier _verifier = new();
 
@@ -22,25 +23,27 @@ internal sealed class ManagedMediaNamingMigration(CatalogDb catalog)
         await using var connection = await catalog.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT m.media_id
+            SELECT m.media_id, o.kind
             FROM storage_operations o JOIN media m ON m.reconciliation_operation_id = o.operation_id
-            WHERE o.kind = $kind AND m.path_state = 'PENDING';
+            WHERE o.kind IN ($kind,$visual) AND m.path_state = 'PENDING';
             """;
         command.Parameters.AddWithValue("$kind", OperationKind);
-        var pending = new List<Guid>();
+        command.Parameters.AddWithValue("$visual", VisualOrderKind);
+        var pending = new List<(Guid Id, bool Visual)>();
         await using (var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
         {
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
-                pending.Add(DbGuid.Parse(reader.GetString(0)));
+                pending.Add((DbGuid.Parse(reader.GetString(0)), reader.GetString(1) == VisualOrderKind));
         }
 
         for (var index = 0; index < pending.Count; index++)
         {
             progress?.Report((index, pending.Count));
-            var id = pending[index];
+            var (id, visual) = pending[index];
             var placement = await catalog.MediaWrites.ReadOwnerRelocationPlanAsync(id, ct).ConfigureAwait(false)
                 ?? throw new CatalogInvariantException("A pending media naming migration lost its catalog record.");
-            await FinishAsync(placement, await ReadPackageAsync(id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+            if (visual) await FinishVisualAsync(placement, ct).ConfigureAwait(false);
+            else await FinishAsync(placement, await ReadPackageAsync(id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         }
     }
 
@@ -157,6 +160,87 @@ internal sealed class ManagedMediaNamingMigration(CatalogDb catalog)
         throw new ManagedMediaNamingException(id, "All managed name candidates are occupied.");
     }
 
+    // Visual ordering runs only while startup owns the Vault lock, before writable runtime activation.
+    internal async Task<bool> OrderPlacementAsync(Guid id, MediaType type, string label, int rank, CancellationToken ct)
+    {
+        if (type is not (MediaType.Image or MediaType.Video)) return false;
+        var placement = await catalog.MediaWrites.ReadOwnerRelocationPlanAsync(id, ct).ConfigureAwait(false);
+        if (placement is not { State: MediaState.Active, IsTrashed: false, PathState: ManagedPathState.None,
+            CurrentManagedRelativePath: { } directory, CurrentManagedFileName: { } fileName,
+            ExpectedByteLength: { } length, ExpectedSha256: { } sha })
+            return false;
+        var source = catalog.Paths.ResolveVaultRelativePath($"{directory}/{fileName}");
+        var names = _planner.EnumerateMediaNames(directory, label, id, type, Path.GetExtension(fileName), visualRank: rank);
+        foreach (var name in names)
+        {
+            if (string.Equals(name, fileName, StringComparison.Ordinal))
+                return (await _verifier.VerifyAsync(source, length, sha, ct).ConfigureAwait(false)).IsMatch;
+            var target = catalog.Paths.ResolveVaultRelativePath($"{directory}/{name}");
+            if (EntryExists(target) || await IsTargetClaimedAsync(id, directory, name, ct).ConfigureAwait(false)) continue;
+
+            var operationId = await PersistPlanAsync(placement, directory, name, ct, VisualOrderKind).ConfigureAwait(false);
+            return await FinishVisualAsync(placement with
+            {
+                TargetManagedRelativePath = directory,
+                TargetManagedFileName = name,
+                ReconciliationOperationId = operationId
+            }, ct).ConfigureAwait(false);
+        }
+        return false;
+    }
+
+    private async Task<bool> FinishVisualAsync(PersistedOwnerRelocationPlan plan, CancellationToken ct)
+    {
+        try
+        {
+            await FinishAsync(plan, [], ct).ConfigureAwait(false);
+            return true;
+        }
+        catch (ManagedMediaNamingException)
+        {
+            // Preserve the old authority if the move never completed; never abandon a moved target.
+            var source = catalog.Paths.ResolveVaultRelativePath($"{plan.CurrentManagedRelativePath}/{plan.CurrentManagedFileName}");
+            var target = catalog.Paths.ResolveVaultRelativePath($"{plan.TargetManagedRelativePath}/{plan.TargetManagedFileName}");
+            if (!EntryExists(source) && EntryExists(target)) throw;
+            if (EntryExists(source) && EntryExists(target)
+                && !(await _verifier.VerifyAsync(source, plan.ExpectedByteLength!.Value, plan.ExpectedSha256!, ct).ConfigureAwait(false)).IsMatch) throw;
+            ct.ThrowIfCancellationRequested();
+            await AbandonVisualAsync(plan, CancellationToken.None).ConfigureAwait(false);
+            return false;
+        }
+    }
+
+    private async Task AbandonVisualAsync(PersistedOwnerRelocationPlan plan, CancellationToken ct)
+    {
+        await using var lease = await catalog.WriteCoordinator.EnterAsync(ct).ConfigureAwait(false);
+        await using var connection = await catalog.OpenConnectionAsync(ct).ConfigureAwait(false);
+        await using var tx = CatalogTransaction.Begin(connection, catalog.WriteCoordinator);
+        await using var clear = tx.CreateCommand("""
+            UPDATE media SET target_managed_relative_path=NULL,target_managed_file_name=NULL,
+                path_state='NONE',reconciliation_operation_id=NULL,row_version=row_version+1
+            WHERE media_id=$id AND reconciliation_operation_id=$operation AND path_state='PENDING'
+                AND current_managed_relative_path=$directory AND current_managed_file_name=$name
+                AND EXISTS(SELECT 1 FROM storage_operations WHERE operation_id=$operation AND kind=$kind);
+            """);
+        clear.Parameters.AddWithValue("$id",DbGuid.Format(plan.MediaId));
+        clear.Parameters.AddWithValue("$operation",DbGuid.Format(plan.ReconciliationOperationId!.Value));
+        clear.Parameters.AddWithValue("$directory",plan.CurrentManagedRelativePath!);
+        clear.Parameters.AddWithValue("$name",plan.CurrentManagedFileName!);
+        clear.Parameters.AddWithValue("$kind",VisualOrderKind);
+        if (await clear.ExecuteNonQueryAsync(ct).ConfigureAwait(false)!=1)
+            throw new ManagedMediaNamingException(plan.MediaId,"Optional placement could not be safely abandoned.");
+        await using var receipt = tx.CreateCommand("""
+            UPDATE storage_operations SET state='CANCELLED',updated_at_ms=$now,completed_at_ms=$now,
+                error_code='VISUAL_ORDER_SKIPPED',row_version=row_version+1 WHERE operation_id=$operation AND kind=$kind;
+            """);
+        receipt.Parameters.AddWithValue("$operation",DbGuid.Format(plan.ReconciliationOperationId!.Value));
+        receipt.Parameters.AddWithValue("$kind",VisualOrderKind);
+        receipt.Parameters.AddWithValue("$now",DbTime.Format(DateTimeOffset.UtcNow));
+        if (await receipt.ExecuteNonQueryAsync(ct).ConfigureAwait(false)!=1)
+            throw new ManagedMediaNamingException(plan.MediaId,"Optional placement receipt was lost.");
+        await tx.CommitAsync(ct).ConfigureAwait(false);
+    }
+
     private async Task<IReadOnlyList<MediaComponentRecord>> ReadPackageAsync(Guid id, CancellationToken ct)
     {
         var components = await catalog.MediaWrites.GetMediaComponentsAsync(id, ct).ConfigureAwait(false);
@@ -221,7 +305,7 @@ internal sealed class ManagedMediaNamingMigration(CatalogDb catalog)
             throw new ManagedMediaNamingException(id, $"Managed content verification failed ({result.Status}).");
     }
 
-    private async Task<Guid> PersistPlanAsync(PersistedOwnerRelocationPlan plan, string directory, string fileName, CancellationToken ct)
+    private async Task<Guid> PersistPlanAsync(PersistedOwnerRelocationPlan plan, string directory, string fileName, CancellationToken ct, string kind = OperationKind)
     {
         var operationId = Guid.NewGuid();
         await using var lease = await catalog.WriteCoordinator.EnterAsync(ct).ConfigureAwait(false);
@@ -248,7 +332,7 @@ internal sealed class ManagedMediaNamingMigration(CatalogDb catalog)
             VALUES ($operation, $kind, 'Media', $id, 'PENDING', '{}', $now, $now);
             """);
         insert.Parameters.AddWithValue("$operation", DbGuid.Format(operationId));
-        insert.Parameters.AddWithValue("$kind", OperationKind);
+        insert.Parameters.AddWithValue("$kind", kind);
         insert.Parameters.AddWithValue("$id", DbGuid.Format(plan.MediaId));
         insert.Parameters.AddWithValue("$now", DbTime.Format(DateTimeOffset.UtcNow));
         await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);

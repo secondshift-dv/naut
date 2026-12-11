@@ -70,7 +70,8 @@ public sealed class ManagedPathPlanner
         MediaType mediaType,
         string extension,
         int profileIdSuffixLength = 8,
-        int assetIdSuffixLength = 8)
+        int assetIdSuffixLength = 8,
+        int? visualRank = null)
     {
         EnsureNonEmpty(assetId, nameof(assetId));
         Validate(assetStorageToken);
@@ -81,7 +82,7 @@ public sealed class ManagedPathPlanner
         var mediaFolder = GetMediaFolder(mediaType);
         var directory = CombineRelative(profilePlan.ProfileFolderRelativePath, "Media", mediaFolder);
         var managedFileName = PlanMediaName(directory, displayLabel, assetId, mediaType,
-            "." + normalizedExtension, "", assetIdSuffixLength);
+            "." + normalizedExtension, "", assetIdSuffixLength, visualRank);
         var managedFilePath = CombineRelative(directory, managedFileName);
         EnsureWithinBudget(managedFilePath);
 
@@ -131,7 +132,7 @@ public sealed class ManagedPathPlanner
 
     internal IEnumerable<string> EnumerateMediaNames(
         string directory, string label, Guid id, MediaType type, string extension,
-        IReadOnlyList<string>? packageComponents = null)
+        IReadOnlyList<string>? packageComponents = null, int? visualRank = null)
     {
         var tail = packageComponents is { Count: > 0 }
             ? "/" + packageComponents.MaxBy(path => path.Length)
@@ -141,7 +142,7 @@ public sealed class ManagedPathPlanner
             string name;
             try
             {
-                name = PlanMediaName(directory, label, id, type, extension, tail, length);
+                name = PlanMediaName(directory, label, id, type, extension, tail, length, visualRank);
             }
             catch (ManagedPathPlanningException exception) when (exception.Code == PathTooLongCode)
             {
@@ -152,10 +153,20 @@ public sealed class ManagedPathPlanner
     }
 
     private string PlanMediaName(
-        string directory, string label, Guid id, MediaType type, string extension, string tail, int length)
+        string directory, string label, Guid id, MediaType type, string extension, string tail, int length, int? visualRank = null)
     {
+        if (visualRank is <= 0 or > 999999 || (visualRank.HasValue && type == MediaType.Model))
+            throw new ArgumentOutOfRangeException(nameof(visualRank));
+        var prefix = visualRank is { } rank ? rank.ToString("D6", CultureInfo.InvariantCulture) + "_" : "";
         var suffix = $"_{GetMediaRole(type)}_{IdSuffix(id, length)}{extension}";
-        return FitHumanSegment(_namePolicy.ToSafeProfileName(label), suffix + tail, directory) + suffix;
+        return prefix + FitHumanSegment(_namePolicy.ToSafeProfileName(label), prefix + suffix + tail, directory) + suffix;
+    }
+
+    internal static int? ReadVisualRank(string? name, MediaType type)
+    {
+        if (type is not (MediaType.Image or MediaType.Video) || name is null || name.Length < 8 || name[6] != '_') return null;
+        return int.TryParse(name.AsSpan(0, 6), NumberStyles.None, CultureInfo.InvariantCulture, out var rank) && rank > 0
+            ? rank : null;
     }
 
     public string PlanMediaAsset(MediaStorageToken token, MediaAssetRole role)
@@ -242,7 +253,7 @@ public sealed class ManagedPathPlanner
         MediaStorageToken assetStorageToken,
         MediaType mediaType,
         string extension,
-        Func<ManagedPathPlan, bool> conflicts)
+        Func<ManagedPathPlan, bool> conflicts, int? visualRank = null)
     {
         ArgumentNullException.ThrowIfNull(conflicts);
         foreach (var profileLength in AllowedSuffixLengths)
@@ -250,7 +261,7 @@ public sealed class ManagedPathPlanner
             foreach (var assetLength in AllowedSuffixLengths)
             {
                 var candidate = PlanMedia(profileId, displayLabel, profileStorageToken, assetId,
-                    assetStorageToken, mediaType, extension, profileLength, assetLength);
+                    assetStorageToken, mediaType, extension, profileLength, assetLength, visualRank);
                 if (!conflicts(candidate))
                 {
                     return candidate;

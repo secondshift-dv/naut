@@ -62,7 +62,11 @@ internal sealed class CanonicalOriginalRecovery(CatalogDb catalog)
         string? unique = null;
         foreach (var name in planner.EnumerateMediaNames(parent, label, media.MediaId, media.MediaType,
             isPackage ? "" : Path.GetExtension(planned.ManagedFileName)!,
-            isPackage ? files.Select(f => f.RelativePath).ToArray() : null))
+            isPackage ? files.Select(f => f.RelativePath).ToArray() : null,
+            ManagedPathPlanner.ReadVisualRank(oldName, media.MediaType))
+            .Concat(planner.EnumerateMediaNames(parent, label, media.MediaId, media.MediaType,
+                isPackage ? "" : Path.GetExtension(planned.ManagedFileName)!,
+                isPackage ? files.Select(f => f.RelativePath).ToArray() : null)).Distinct(StringComparer.Ordinal))
         {
             ct.ThrowIfCancellationRequested();
             var directory = isPackage ? $"{parent}/{name}" : parent;

@@ -48,6 +48,7 @@ public sealed class AppServices
     public required Func<string, Task<VaultTransitionCommandResult>> RequestVaultMoveAsync { get; init; }
 
     public required Func<string, Task<VaultTransitionCommandResult>> RequestVaultChangeAsync { get; init; }
+    public Func<Task<VaultTransitionCommandResult>>? RequestVisualOrderRestartAsync { get; init; }
 
     public ProductRoot? Root { get; set; }
 

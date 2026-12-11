@@ -196,6 +196,17 @@ public sealed partial class ResourceGovernor : IDisposable
         get { lock (_sync) return (_tier is PresentationTier.Full or PresentationTier.Reduced) && !_memoryPressure; }
     }
 
+    public int DecorativeImageLimit
+    {
+        get
+        {
+            lock (_sync)
+                return _tier != PresentationTier.Full || _memoryPressure || IsScrolling ? 0
+                    : Volatile.Read(ref _importPressure) > 0 ? 1
+                    : _mode == InteractionMode.ForegroundInteractive ? 2 : 4;
+        }
+    }
+
     public bool IsScrolling { get; private set; }
 
     public bool IsMemoryPressure => _memoryPressure;
@@ -212,12 +223,13 @@ public sealed partial class ResourceGovernor : IDisposable
                 _interactiveUntil = until;
             }
 
+            var wasScrolling = IsScrolling;
             if (signal == InteractionSignal.Scroll)
             {
                 IsScrolling = true;
             }
 
-            changed = Recompute();
+            changed = Recompute() || wasScrolling != IsScrolling;
         }
 
         if (changed)

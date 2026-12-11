@@ -180,6 +180,7 @@ public sealed partial class PresentationCompiler
                 ? ["stack", "grid", "columns", "panel", "overlay", "spacer", "divider", "semantic"]
                 : ["stack", "columns", "panel", "overlay", "spacer", "divider", "semantic"];
             if (world && modular) types = [.. types, "canvas", "image", "shape"];
+            if (context.ContractVersion >= 5 && modular) types = [.. types, "animated-image"];
             var type = context.Enum(node, "type", types, "stack");
             string? semantic = null;
             if (type == "semantic")
@@ -190,7 +191,7 @@ public sealed partial class PresentationCompiler
             var children = new List<SurfaceNode>();
             if (node.TryGetProperty("children", out var array) && array.ValueKind == JsonValueKind.Array)
             {
-                if (type is "semantic" or "spacer" or "divider" or "image" or "shape")
+                if (type is "semantic" or "spacer" or "divider" or "image" or "animated-image" or "shape")
                     context.Error("surface.children", "A leaf region cannot contain children.");
                 foreach (var child in array.EnumerateArray())
                     if (Read(child, depth + 1) is { } parsed) children.Add(parsed);
@@ -206,7 +207,9 @@ public sealed partial class PresentationCompiler
             if (node.TryGetProperty("position", out _) && (!world || !modular))
                 context.Error("position", "Canvas placement requires a modular Contract 4 surface.");
             var motion = ReadSceneMotion(node, context, type);
-            if (motion is not null) animatedCount++;
+            if (motion is not null || type == "animated-image") animatedCount++;
+            if (type == "animated-image" && !context.Definition.Performance.ContinuousAnimation)
+                context.Error("surface.animated-image", "Animated images require declared continuousAnimation.");
             if (type == "canvas" && (children.Count == 0 || children.Any(child => child.CanvasPlacement is null)))
                 context.Error("surface.canvas", "Canvas children require explicit normalized position.");
             if (type != "canvas" && children.Any(child => child.CanvasPlacement is not null))
@@ -225,10 +228,10 @@ public sealed partial class PresentationCompiler
                     context.Error("bannerAspect", "Use aspect or explicit height/canvas placement, not both.");
                 else bannerAspect = context.Number(node, "bannerAspect", 2, 0.25, 8);
             }
-            var buttonStyle = ReadSceneButtonStyle(node, context, world && modular && type is not ("image" or "shape" or "spacer" or "divider"));
+            var buttonStyle = ReadSceneButtonStyle(node, context, world && modular && type is not ("image" or "animated-image" or "shape" or "spacer" or "divider"));
             var chrome = ReadSceneChrome(node, context, modular, type, semantic, children);
             var aperture = ReadAperture(node, context);
-            if (aperture is not null && (!modular || type != "image"))
+            if (aperture is not null && (!modular || type is not ("image" or "animated-image")))
                 context.Error("scene.aperture", "Scene aperture requires a modular decorative image.");
             if (type != "overlay" && children.Any(child => child.Chrome?.Order is not null))
                 context.Error("scene.chrome.order", "Layer order belongs to a direct overlay child.");
@@ -243,9 +246,10 @@ public sealed partial class PresentationCompiler
                 Rows = rows,
                 CanvasPlacement = world && modular ? ReadArtworkPlacement(node, "position", context, 0, canvas: true) : null,
                 CanvasAspect = type == "canvas" ? context.Number(node, "aspect", 1.6, 0.25, 6) : 1,
-                AssetPath = type == "image" ? context.Asset(context.String(node, "asset", ""), PackAssetKind.Image, "surface.image") : null,
+                AssetPath = type is "image" or "animated-image" ? context.Asset(context.String(node, "asset", ""),
+                    type == "animated-image" ? PackAssetKind.AnimatedImage : PackAssetKind.Image, "surface.image") : null,
                 Fill = type == "shape" ? context.Color(node, "fill", "token:surface2") : null,
-                Opacity = type is "image" or "shape" ? context.Number(node, "opacity", 1, 0, 1) : 1,
+                Opacity = type is "image" or "animated-image" or "shape" ? context.Number(node, "opacity", 1, 0, 1) : 1,
                 Motion = motion,
                 ButtonStyle = buttonStyle,
                 BannerAspect = bannerAspect,
@@ -427,11 +431,16 @@ public sealed partial class PresentationCompiler
                 context.Error(name, "An artwork layer must be an object.");
                 continue;
             }
-            var kind = context.Enum(layer, "type", context.ContractVersion >= 4
-                ? ["artwork", "image", "scrim", "effect", "banner"] : ["artwork", "image", "scrim", "effect"], "artwork");
-            if (kind is not ("image" or "banner") && !roles.Add(kind))
+            var kind = context.Enum(layer, "type", context.ContractVersion >= 5
+                ? ["artwork", "image", "animated-image", "scrim", "effect", "banner"]
+                : context.ContractVersion >= 4 ? ["artwork", "image", "scrim", "effect", "banner"]
+                : ["artwork", "image", "scrim", "effect"], "artwork");
+            if (kind is not ("image" or "banner" or "animated-image") && !roles.Add(kind))
                 context.Error(name, $"Artwork layer '{kind}' appears more than once.");
-            var path = kind == "image" ? context.Asset(context.String(layer, "asset", ""), PackAssetKind.Image, name) : null;
+            var path = kind is "image" or "animated-image" ? context.Asset(context.String(layer, "asset", ""),
+                kind == "animated-image" ? PackAssetKind.AnimatedImage : PackAssetKind.Image, name) : null;
+            if (kind == "animated-image" && !context.Definition.Performance.ContinuousAnimation)
+                context.Error(name, "Animated images require declared continuousAnimation.");
             var index = kind == "banner" ? (int)context.Number(layer, "sourceIndex", 1, 1, MaxBackdropLayers - 1) : 0;
             string? slotId = null;
             if (kind == "banner")
@@ -446,9 +455,9 @@ public sealed partial class PresentationCompiler
         }
         if (!roles.Contains("artwork")) context.Error(name, "The artwork layer is required.");
         var groupRotation = Rotation(artwork);
-        var animated = plans.Count(layer => layer.Rotation is not null) + (groupRotation is null ? 0 : 1);
+        var animated = plans.Count(layer => layer.Rotation is not null) + plans.Count(layer => layer.Kind == "animated-image") + (groupRotation is null ? 0 : 1);
         if (animated > context.Definition.Performance.MaxAnimatedLayers)
-            context.Error(name, "Artwork rotation exceeds its declared animation budget.");
+            context.Error(name, "Artwork motion exceeds its declared animation budget.");
         return new(maskPath, groupRotation, plans,
             artwork.TryGetProperty("aspect", out _) ? context.Number(artwork, "aspect", 1,
                 context.ContractVersion >= 4 && name == "bannerArtwork" ? 0.25 : 0.5,

@@ -636,7 +636,10 @@ public sealed class LibraryHealthEvaluator
                 && asset.CurrentManagedRelativePath is { } storedDirectory
                 && string.Equals(storedDirectory.Replace('\\', '/'), ownerMediaDirectory, StringComparison.OrdinalIgnoreCase)
                 && _pathPlanner.EnumerateMediaNames(ownerMediaDirectory, asset.OwnerDisplayName ?? "Profile",
-                    asset.MediaId, asset.MediaType, Path.GetExtension(expectedFileName))
+                    asset.MediaId, asset.MediaType, Path.GetExtension(expectedFileName),
+                    visualRank: ManagedPathPlanner.ReadVisualRank(storedName, asset.MediaType))
+                    .Concat(_pathPlanner.EnumerateMediaNames(ownerMediaDirectory, asset.OwnerDisplayName ?? "Profile",
+                        asset.MediaId, asset.MediaType, Path.GetExtension(expectedFileName)))
                     .Any(name => string.Equals(name, storedName, StringComparison.Ordinal)))
             {
                 expectedFileName = storedName;

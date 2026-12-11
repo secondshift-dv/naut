@@ -12,6 +12,7 @@ public enum PackAssetKind
     Video,
     Font,
     Lottie,
+    AnimatedImage,
 }
 
 public sealed record PackAssetEntry(string Id, PackAssetKind Kind, string Path, long? DeclaredBytes);
@@ -283,6 +284,7 @@ public static partial class PackValidator
         [PackAssetKind.Video] = 320L * 1024 * 1024,
         [PackAssetKind.Font] = 16L * 1024 * 1024,
         [PackAssetKind.Lottie] = 4L * 1024 * 1024,
+        [PackAssetKind.AnimatedImage] = 40L * 1024 * 1024,
     };
 
     public static IReadOnlyDictionary<PackAssetKind, string[]> AllowedExtensions { get; } = new Dictionary<PackAssetKind, string[]>
@@ -292,6 +294,7 @@ public static partial class PackValidator
         [PackAssetKind.Video] = [".mp4", ".m4v", ".webm", ".mov"],
         [PackAssetKind.Font] = [".ttf", ".otf"],
         [PackAssetKind.Lottie] = [".json"],
+        [PackAssetKind.AnimatedImage] = [".webp"],
     };
 
     /// <summary>Content that must never ship inside a pack, regardless of what the manifest claims.</summary>
@@ -383,6 +386,10 @@ public static partial class PackValidator
             }
         }
 
+        var animatedAssets = manifest.Assets.Count(asset => asset.Kind == PackAssetKind.AnimatedImage);
+        if (animatedAssets > 0 && (manifest.MinContractVersion < 5 || animatedAssets > 8))
+            diagnostics.Add(new(PackDiagnosticCodes.AssetTypeInvalid, manifest.PackId,
+                "AnimatedImage assets require Contract 5 and are limited to eight per pack."));
         var seenAssets = new HashSet<string>(StringComparer.Ordinal);
         long totalBytes = 0;
         foreach (var asset in manifest.Assets)
@@ -546,6 +553,9 @@ internal static IEnumerable<string> EnumerateFilesWithoutLinks(string root)
                     }
 
                     return true;
+                case PackAssetKind.AnimatedImage:
+                    Neuterradise.App.Media.Image.AnimatedImagePlayback.ValidatePackWebp(fullPath);
+                    return true;
                 case PackAssetKind.Font:
                     using (var typeface = SKTypeface.FromFile(fullPath))
                     {
@@ -601,7 +611,7 @@ internal static IEnumerable<string> EnumerateFilesWithoutLinks(string root)
                     return false;
             }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
         {
             reason = exception.Message;
             return false;

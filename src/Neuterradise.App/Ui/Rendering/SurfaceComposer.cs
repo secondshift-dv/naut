@@ -97,11 +97,14 @@ public static class SurfaceComposer
             }
             return node.CanvasPlacement is not null ? element : RegionHost(node.Semantic!, element, node.Placement);
         }
-        if (node.Kind is "image" or "shape")
+        if (node.Kind is "image" or "animated-image" or "shape")
         {
-            FrameworkElement visual = node.Kind == "image"
-                ? new SkImageView { Source = ImageRef.FromPath(node.AssetPath, 1600), PlaceholderToken = "transparent", Aperture = node.Aperture }
-                : new Border { Background = ThemeRuntime.Current.Brush(node.Fill ?? "transparent") };
+            FrameworkElement visual = node.Kind switch
+            {
+                "animated-image" when node.AssetPath is { } path => new AnimatedArtworkView(path, node.Aperture),
+                "image" or "animated-image" => new SkImageView { Source = ImageRef.FromPath(node.AssetPath, 1600), PlaceholderToken = "transparent", Aperture = node.Aperture },
+                _ => new Border { Background = ThemeRuntime.Current.Brush(node.Fill ?? "transparent") },
+            };
             visual.Opacity = node.Opacity;
             visual.IsHitTestVisible = false;
             return node.Motion is { } motion ? new SceneMotionView(visual, motion, node.Opacity) : visual;

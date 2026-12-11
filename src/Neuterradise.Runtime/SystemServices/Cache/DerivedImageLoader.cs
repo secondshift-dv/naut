@@ -148,7 +148,7 @@ public static class TargetSizeDecoder
         return (Math.Max(1, (int)Math.Round(sourceWidth * scale)), Math.Max(1, (int)Math.Round(sourceHeight * scale)));
     }
 
-    private static SKBitmap ApplyOrigin(SKBitmap bitmap, SKEncodedOrigin origin)
+    internal static SKBitmap ApplyOrigin(SKBitmap bitmap, SKEncodedOrigin origin)
     {
         if (origin is SKEncodedOrigin.TopLeft or SKEncodedOrigin.Default)
         {

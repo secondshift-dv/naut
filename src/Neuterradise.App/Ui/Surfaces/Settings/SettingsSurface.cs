@@ -1097,9 +1097,38 @@ public sealed class SettingsSurface : Surface
         var feedback = UI.WrappedText(string.Empty, "caption", "accent");
         var repair = UI.V(8);
         var scanProgress = UI.WrappedText(string.Empty, "caption");
+        var check = UI.Button(UI.T("Health.Check", "Check Vault"), null, ButtonKind.Primary);
+        var modes = new MenuFlyout();
+        var standard = new MenuFlyoutItem { Text = UI.T("Health.Standard", "Standard check") };
+        standard.Click += (_, _) => health.RunHealthCheckCommand.Execute(null);
+        var deep = new MenuFlyoutItem { Text = UI.T("Health.Deep", "Deep check") };
+        deep.Click += (_, _) => health.RunDeepHealthCheckCommand.Execute(null);
+        modes.Items.Add(standard);
+        modes.Items.Add(deep);
+        check.Flyout = modes;
+        var actionsBar = UI.Wrap(8, check,
+            UI.Button(UI.T("Health.RepairVault", "Repair Vault"), null, command: health.RepairVaultCommand),
+            UI.Button(UI.T("Health.VisualOrder.Prepare", "Organize Media"), null, command: health.PrepareVisualOrderCommand),
+            UI.Button(UI.T("Health.ClearAllCache", "Clear All Cache"), null, command: health.ClearCacheCommand));
+        var cancel = UI.Button(UI.T("Overlay.Cancel", "Cancel"), null, ButtonKind.Ghost, command: health.CancelScanCommand);
+        var cancelOrder = UI.Button(UI.T("Health.VisualOrder.Cancel", "Cancel pending order"), null, ButtonKind.Ghost, command: health.CancelVisualOrderCommand);
+        var clearResults = UI.Button(UI.T("Health.ClearAllResults", "Clear All Results"), null, ButtonKind.Ghost, command: health.ClearResultsCommand);
+        health.RestartForVisualOrderAsync = async () =>
+        {
+            if (Services.RequestVisualOrderRestartAsync is { } restart)
+            {
+                var result = await restart().ConfigureAwait(true);
+                if (!result.Succeeded) Services.Toast(result.SafeErrorDetail ?? UI.T("Vault.RestartFailed.Title", "Restart required"), "warning");
+            }
+        };
 
         void Fill()
         {
+            var busy = health.IsLoading || health.IsBackgroundUpdating;
+            actionsBar.IsHitTestVisible = !busy;
+            cancel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            cancelOrder.Visibility = health.HasPendingVisualOrder && !busy ? Visibility.Visible : Visibility.Collapsed;
+            clearResults.Visibility = !busy && (health.HasScanResults || health.ActionFeedbackMessage is not null) ? Visibility.Visible : Visibility.Collapsed;
             status.Text = !health.HasScanResults
                 ? UI.T("Settings.Health.NoResults", "Run a check to see current findings.")
                 : health.HealthFindingCount == 0
@@ -1195,7 +1224,8 @@ public sealed class SettingsSurface : Surface
             nameof(health.ScanProgressText)));
         _sectionBag.Add(Observe.Props(health, Fill, nameof(health.HasScanResults), nameof(health.HealthFindingCount),
             nameof(health.Metrics), nameof(health.MetricsStatus), nameof(health.ActionFeedbackMessage),
-            nameof(health.HasError), nameof(health.ErrorMessage), nameof(health.HasPendingRepair), nameof(health.RepairConfirmationText)));
+            nameof(health.HasError), nameof(health.ErrorMessage), nameof(health.HasPendingRepair), nameof(health.RepairConfirmationText),
+            nameof(health.IsLoading), nameof(health.IsBackgroundUpdating), nameof(health.HasPendingVisualOrder)));
         _sectionBag.Add(Observe.Collection(health.FindingGroups, Fill));
         Fill();
 
@@ -1205,13 +1235,9 @@ public sealed class SettingsSurface : Surface
             metricsStatus,
             scanProgress,
             feedback,
-            UI.H(8,
-                UI.Button(UI.T("Health.Check", "Check Vault"), null, ButtonKind.Primary, command: health.RunHealthCheckCommand),
-                UI.Button(UI.T("Health.Deep", "Deep check"), null, command: health.RunDeepHealthCheckCommand),
-                UI.Button(UI.T("Health.BulkIntegrity", "Reconcile originals"), health.PrepareBulkIntegrity, ButtonKind.Ghost),
-                UI.Button(UI.T("Overlay.Cancel", "Cancel"), null, ButtonKind.Ghost, command: health.CancelScanCommand),
-                UI.Button(UI.T("Health.ClearCache", "Clear cache"), null, ButtonKind.Ghost, command: health.ClearCacheCommand),
-                UI.Button(UI.T("Settings.Health.ClearResults", "Clear results"), null, ButtonKind.Ghost, command: health.ClearResultsCommand)),
+            actionsBar,
+            UI.Wrap(8, cancel, cancelOrder, clearResults),
+            UI.Text(UI.T("Health.VisualOrder.Note", "Group similar images and videos by filename. Naut restarts only if files need renaming."), "caption"),
             UI.Text(UI.T("Health.CacheNote", "The cache only holds regenerable previews. Clearing it never touches your media."), "caption"),
             repair,
             findings,

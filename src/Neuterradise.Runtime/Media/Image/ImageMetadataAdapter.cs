@@ -251,7 +251,9 @@ public sealed class ImageMetadataAdapter
                 Orientation: orientation,
                 OrientationDegrees: degrees,
                 ColorSpace: info.ColorSpace is { IsSrgb: true } ? "sRGB" : info.ColorType.ToString(),
-                BitDepth: info.BitsPerPixel);
+                BitDepth: info.BitsPerPixel,
+                IsAnimated: (codec.EncodedFormat is SKEncodedImageFormat.Gif or SKEncodedImageFormat.Webp)
+                    && codec.FrameCount > 1);
         }
         catch
         {
@@ -329,6 +331,9 @@ public sealed class ImageMetadataAdapter
 
         Span<byte> header = stackalloc byte[8];
         Span<byte> ihdr = stackalloc byte[13];
+        Span<byte> animationControl = stackalloc byte[8];
+        var sawImageData = false;
+        var isAnimated = false;
         for (long offset = 8; input.TryRead(offset, header);)
         {
             var length = BinaryPrimitives.ReadInt32BigEndian(header);
@@ -350,6 +355,15 @@ public sealed class ImageMetadataAdapter
                     6 => "RGBA",
                     _ => "PNG"
                 };
+            }
+            else if (type.SequenceEqual("acTL"u8) && !sawImageData && width is > 0 && height is > 0
+                && length == animationControl.Length && input.TryRead(dataOffset, animationControl))
+            {
+                isAnimated = BinaryPrimitives.ReadUInt32BigEndian(animationControl) > 1;
+            }
+            else if (type.SequenceEqual("IDAT"u8))
+            {
+                sawImageData = true;
             }
             else if (type.SequenceEqual("eXIf"u8))
             {
@@ -379,7 +393,8 @@ public sealed class ImageMetadataAdapter
             Format: "PNG",
             BitDepth: bitDepth,
             ColorSpace: colorSpace,
-            RawTags: rawTags.Count > 0 ? rawTags : null), "PNG");
+            RawTags: rawTags.Count > 0 ? rawTags : null,
+            IsAnimated: isAnimated), "PNG");
     }
 
     private static ImageMetadata ParseJpegBinary(MetadataRegion input)
@@ -962,7 +977,8 @@ public sealed class ImageMetadataAdapter
             AltitudeMeters: binary.AltitudeMeters ?? primary.AltitudeMeters,
             LocationName: binary.LocationName ?? primary.LocationName,
             Software: binary.Software ?? primary.Software,
-            RawTags: MergeDicts(primary.RawTags, binary.RawTags));
+            RawTags: MergeDicts(primary.RawTags, binary.RawTags),
+            IsAnimated: primary.IsAnimated || binary.IsAnimated);
     }
 
     private static IReadOnlyDictionary<string, string>? MergeDicts(

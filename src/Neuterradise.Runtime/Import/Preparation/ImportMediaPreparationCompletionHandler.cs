@@ -98,6 +98,17 @@ public sealed class ImportMediaPreparationCompletionHandler
         }
 
         await TryReadinessForMediasAsync(affectedMediaIds, CancellationToken.None).ConfigureAwait(false);
+        if (result.IsSucceeded && (jobKind is "GenerateThumbnail" or "GenerateVideoMediaAssets" || jobKind == "GenerateBanner" && mediaType == MediaType.Video))
+        {
+            try
+            {
+                await new VisualFingerprintService(_catalog).QueueAsync(assetId, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e)
+            {
+                System.Diagnostics.Trace.TraceWarning("Optional visual fingerprint could not be queued: {0}", e.GetType().Name);
+            }
+        }
     }
 
     private async Task<IReadOnlyList<MediaCapability>> ResolveCapabilitiesAsync(

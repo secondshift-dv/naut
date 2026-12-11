@@ -35,8 +35,16 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
     private HealthScanResult? _scanResult;
     private HealthFinding? _selectedFinding;
     private RepairPlan? _pendingRepair;
-    private IReadOnlyList<HealthFinding> _pendingBulk = [];
     private string? _scanProgressText;
+    private bool _hasPendingVisualOrder;
+    private bool _visualResultAcknowledged;
+    private bool _visualPreparationActive;
+    public bool HasPendingVisualOrder
+    {
+        get => _hasPendingVisualOrder;
+        private set => SetProperty(ref _hasPendingVisualOrder, value);
+    }
+    public Func<Task>? RestartForVisualOrderAsync { get; set; }
 
     public LibraryHealthViewModel(
         CatalogDb? catalog = null,
@@ -70,10 +78,19 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
         }
 
         RefreshCommand = new AsyncRelayCommand(() => LoadMetricsAsync());
-        ClearCacheCommand = new AsyncRelayCommand(() => ClearCacheAsync());
+        ClearCacheCommand = new AsyncRelayCommand(() => ClearCacheAsync(RouteCancellationToken));
         RunHealthCheckCommand = new AsyncRelayCommand(() => RunStandardScanAsync(RouteCancellationToken));
         RunDeepHealthCheckCommand = new AsyncRelayCommand(() => RunDeepScanAsync(RouteCancellationToken));
-        CancelScanCommand = new RelayCommand(_ => { _scanRequest.Begin(); ScanProgressText = "Health check cancelled."; ShowReady(); });
+        PrepareVisualOrderCommand = new AsyncRelayCommand(PrepareVisualOrderAsync, () => _catalog is not null);
+        CancelVisualOrderCommand = new AsyncRelayCommand(CancelVisualOrderAsync, () => _catalog is not null);
+        CancelScanCommand = new RelayCommand(_ =>
+        {
+            _scanRequest.Begin();
+            if (_visualPreparationActive) return; // preparation must drain before clearing its durable plan
+            ScanProgressText = null;
+            ActionFeedbackMessage = SurfaceText.Get("Health.OperationCancelled", "Operation cancelled.");
+            ShowReady();
+        });
         ImportActionCommand = new AsyncRelayCommand(async parameter =>
         {
             if (_catalog is null || parameter is not ValueTuple<HealthFinding, HealthImportAction> request
@@ -98,6 +115,7 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
         ConfirmRepairCommand = new AsyncRelayCommand(() => ConfirmPendingRepairAsync(RouteCancellationToken));
         CancelRepairCommand = new RelayCommand(_ => CancelPendingRepair());
         ClearResultsCommand = new RelayCommand(_ => ClearResults());
+        RepairVaultCommand = new AsyncRelayCommand(RepairVaultAsync);
         SelectFindingCommand = new RelayCommand(parameter =>
         {
             if (parameter is HealthFinding finding)
@@ -110,6 +128,7 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
         {
             _catalog.WriteCoordinator.Invalidated += OnCatalogInvalidated;
         }
+        ShowReady();
     }
 
     public StorageMetricsSnapshot? Metrics
@@ -172,15 +191,13 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
         private set => SetProperty(ref _scanProgressText, value);
     }
 
-    public bool HasPendingRepair => PendingRepair is not null || _pendingBulk.Count > 0;
+    public bool HasPendingRepair => PendingRepair is not null;
 
     public bool HasScanResults => _scanResult is not null;
 
     public bool CanPrepareSelectedRepair => SelectedFinding?.RepairAvailable == true;
 
-    public string RepairConfirmationText => _pendingBulk.Count > 0
-        ? SurfaceText.Format("Health.BulkConfirm", "Confirm {0} original integrity records. Each original is rechecked; no files will be changed.", _pendingBulk.Count)
-        : PendingRepair is null
+    public string RepairConfirmationText => PendingRepair is null
         ? string.Empty
         : $"Review before repair: {PendingRepair.IntendedTargetAction} The plan will be revalidated before it changes anything.";
 
@@ -234,6 +251,92 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
     public ICommand RunHealthCheckCommand { get; }
 
     public ICommand RunDeepHealthCheckCommand { get; }
+
+    public ICommand PrepareVisualOrderCommand { get; }
+
+    public ICommand CancelVisualOrderCommand { get; }
+
+    private async Task PrepareVisualOrderAsync()
+    {
+        if (_catalog is null || _disposed || IsLoading || IsBackgroundUpdating) return;
+        var request = _scanRequest.Begin();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(request.CancellationToken, RouteCancellationToken);
+        _visualPreparationActive = true;
+        var restartStarted = false;
+        ShowLoading();
+        ScanProgressText = SurfaceText.Get("Health.VisualOrder.Analyzing", "Analyzing visual similarity...");
+        try
+        {
+            var progress = new Progress<(int Processed, int Total)>(p =>
+            {
+                if (_scanRequest.IsCurrent(request) && !linked.IsCancellationRequested)
+                    ScanProgressText = SurfaceText.Format("Health.VisualOrder.Progress", "Analyzing visual similarity: {0}/{1}", p.Processed, p.Total);
+            });
+            var state = await Task.Run(() => new VisualOrderService(_catalog).PrepareAsync(progress, linked.Token),
+                linked.Token).ConfigureAwait(true);
+            if (!_scanRequest.IsCurrent(request) || linked.IsCancellationRequested) return;
+            ScanProgressText = null;
+            _visualResultAcknowledged = false;
+            HasPendingVisualOrder = state.Pending;
+            ActionFeedbackMessage = state.Pending
+                ? SurfaceText.Format("Health.VisualOrder.Prepared", "{0} media ready; {1} skipped. Restart Naut to apply the file order.", state.Prepared, state.Skipped)
+                : SurfaceText.Format("Health.VisualOrder.None", "Already organized or no eligible media to order; {0} skipped.", state.Skipped);
+            if (state.Pending && RestartForVisualOrderAsync is not null)
+            {
+                restartStarted = true;
+                await RestartForVisualOrderAsync().ConfigureAwait(true);
+            }
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            if (_scanRequest.IsCurrent(request))
+                ActionFeedbackMessage = SurfaceText.Get("Health.VisualOrder.Cancelled", "Visual ordering preparation cancelled.");
+        }
+        catch (Exception e)
+        {
+            System.Diagnostics.Trace.TraceWarning("Visual order preparation failed: {0}", e.GetType().Name);
+            if (_scanRequest.IsCurrent(request))
+                ActionFeedbackMessage = SurfaceText.Get("Health.VisualOrder.Failed", "Visual ordering could not be prepared. No files were renamed.");
+        }
+        finally
+        {
+            try
+            {
+                if (!restartStarted && linked.IsCancellationRequested)
+                {
+                    await new VisualOrderService(_catalog).CancelPendingAsync(CancellationToken.None).ConfigureAwait(true);
+                    if (!_disposed)
+                    {
+                        HasPendingVisualOrder = false;
+                        ActionFeedbackMessage = SurfaceText.Get("Health.VisualOrder.Cancelled", "Visual ordering preparation cancelled.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning("Visual order cancellation could not be persisted: {0}", ex.GetType().Name);
+                if (!_disposed)
+                {
+                    HasPendingVisualOrder = true;
+                    ShowRecoverableError(SurfaceText.Get("Health.VisualOrder.Failed", "Visual ordering could not be prepared. No files were renamed."));
+                }
+            }
+            finally
+            {
+                _visualPreparationActive = false;
+                if (!_disposed && !restartStarted) { ScanProgressText = null; if (!HasError) ShowReady(); }
+                else if (!_disposed && _scanRequest.IsCurrent(request)) { ScanProgressText = null; ShowReady(); }
+            }
+        }
+    }
+
+    private async Task CancelVisualOrderAsync()
+    {
+        if (_catalog is null || _disposed || IsLoading || IsBackgroundUpdating) return;
+        await new VisualOrderService(_catalog).CancelPendingAsync(RouteCancellationToken).ConfigureAwait(true);
+        HasPendingVisualOrder = false;
+        ActionFeedbackMessage = SurfaceText.Get("Health.VisualOrder.Cancelled", "Visual ordering preparation cancelled.");
+    }
     public ICommand CancelScanCommand { get; }
 
     public ICommand ImportActionCommand { get; }
@@ -245,10 +348,51 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
     public ICommand CancelRepairCommand { get; }
 
     public ICommand ClearResultsCommand { get; }
+    public ICommand RepairVaultCommand { get; }
+
+    public async Task RepairVaultAsync()
+    {
+        if (_disposed || IsLoading || IsBackgroundUpdating || _repairPlanner is null || _repairExecutor is null) return;
+        var previous = _scanResult;
+        await RunDeepScanAsync(RouteCancellationToken).ConfigureAwait(true);
+        if (_scanResult is not { Mode: HealthScanMode.Deep } || ReferenceEquals(previous, _scanResult) || HasError || !IsRouteActive) return;
+        var batch = Findings.Where(f => f.RepairAvailable && f.Code is
+            HealthFindingCode.CanonicalOriginalMissing or HealthFindingCode.CanonicalOriginalMismatch or HealthFindingCode.CanonicalOriginalReverify
+            or HealthFindingCode.ProfileManifestMissing or HealthFindingCode.ProfileManifestMalformed or HealthFindingCode.ProfileManifestStale
+            or HealthFindingCode.MediaAssetMissing or HealthFindingCode.MediaAssetFingerprintMismatch or HealthFindingCode.MediaAssetNeedsRepair
+            or HealthFindingCode.ArtifactContractObsolete).DistinctBy(f => (f.Code, f.MediaId, f.ProfileId, f.ManagedRelativePath)).ToArray();
+        if (batch.Length == 0) return;
+        var request = _scanRequest.Begin();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(request.CancellationToken, RouteCancellationToken);
+        var ct = linked.Token;
+        var succeeded = 0;
+        var queued = 0;
+        var failed = 0;
+        BeginBackgroundUpdate();
+        try
+        {
+            foreach (var finding in batch)
+            {
+                ct.ThrowIfCancellationRequested();
+                var plan = await _repairPlanner.PrepareAsync(finding, ct).ConfigureAwait(true);
+                if (!plan.IsSuccess || plan.Value is null) { failed++; continue; }
+                if (plan.Value.Kind is not (RepairKind.ReconcileOriginalIntegrity or RepairKind.RegenerateProfileManifest or RepairKind.RegenerateMediaAsset)) { failed++; continue; }
+                var result = await _repairExecutor.ExecuteAsync(plan.Value, ct).ConfigureAwait(true);
+                if (!result.IsSuccess) failed++;
+                else if (plan.Value.Kind == RepairKind.RegenerateMediaAsset) queued++;
+                else succeeded++;
+            }
+            ct.ThrowIfCancellationRequested();
+            await RunStandardScanAsync(RouteCancellationToken).ConfigureAwait(true);
+            ActionFeedbackMessage = SurfaceText.Format("Health.RepairOutcome", "Vault repair: {0} completed, {1} unresolved, {2} not processed, {3} queued.", succeeded, failed, batch.Length - succeeded - failed - queued, queued);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        finally { EndBackgroundUpdate(); }
+    }
 
     public void ClearResults()
     {
-        if (_disposed) return;
+        if (_disposed || _visualPreparationActive) return;
         _scanRequest.Begin();
         _metricsRequest.Begin();
         MetricsStatus = null;
@@ -258,6 +402,7 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
         Findings.Clear();
         FindingGroups.Clear();
         _scanResult = null;
+        _visualResultAcknowledged = true;
         ScanProgressText = null;
         ActionFeedbackMessage = null;
         ShowReady();
@@ -375,11 +520,6 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
 
     public async Task ConfirmPendingRepairAsync(CancellationToken cancellationToken = default)
     {
-        if (_pendingBulk.Count > 0)
-        {
-            await ConfirmBulkIntegrityAsync(cancellationToken).ConfigureAwait(true);
-            return;
-        }
         if (_repairExecutor is null || PendingRepair is not { } plan)
         {
             return;
@@ -396,13 +536,17 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
             }
 
             PendingRepair = null;
-            ActionFeedbackMessage = "Repair completed and journaled. Vault Health is checking the result.";
+            ActionFeedbackMessage = plan.Kind == RepairKind.RegenerateMediaAsset
+                ? SurfaceText.Format("Health.RepairOutcome", "Vault repair: {0} completed, {1} unresolved, {2} not processed, {3} queued.", 0, 0, 0, 1)
+                : "Repair completed and journaled. Vault Health is checking the result.";
             if (plan.MediaId is Guid mediaId && _healthEvaluator is not null)
                 await RefreshOriginalFindingsAsync(mediaId, cancellationToken).ConfigureAwait(true);
             else if (plan.Kind == RepairKind.RegenerateProfileManifest && plan.ProfileId is Guid profileId && _healthEvaluator is not null)
                 await RefreshFocusedFindingsAsync(null, profileId, cancellationToken).ConfigureAwait(true);
             else
                 await RunStandardScanAsync(cancellationToken).ConfigureAwait(true);
+            if (plan.Kind == RepairKind.RegenerateMediaAsset)
+                ActionFeedbackMessage = SurfaceText.Format("Health.RepairOutcome", "Vault repair: {0} completed, {1} unresolved, {2} not processed, {3} queued.", 0, 0, 0, 1);
         }
         finally
         {
@@ -438,64 +582,8 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
         RaisePropertyChanged(nameof(HasScanResults));
     }
 
-    public void PrepareBulkIntegrity()
-    {
-        if (_disposed || !IsRouteActive || IsLoading || IsBackgroundUpdating) return;
-        PendingRepair = null;
-        // Only independent catalog-only repairs can share one confirmation. Source selection,
-        // replacement, deletion and replay of material operations always require individual review.
-        _pendingBulk = Findings.Where(f => f.RepairAvailable
-                && f.MediaId.HasValue
-                && f.Code is HealthFindingCode.CanonicalOriginalMissing or HealthFindingCode.CanonicalOriginalMismatch
-                    or HealthFindingCode.CanonicalOriginalReverify)
-            .DistinctBy(f => f.MediaId).ToArray();
-        RaisePropertyChanged(nameof(HasPendingRepair));
-        RaisePropertyChanged(nameof(RepairConfirmationText));
-    }
-
-    private async Task ConfirmBulkIntegrityAsync(CancellationToken ct)
-    {
-        if (_repairPlanner is null || _repairExecutor is null || IsBackgroundUpdating) return;
-        var batch = _pendingBulk;
-        CancelPendingRepair();
-        BeginBackgroundUpdate();
-        var succeeded = 0;
-        var failed = 0;
-        var affected = new HashSet<Guid>();
-        try
-        {
-            foreach (var finding in batch)
-            {
-                ct.ThrowIfCancellationRequested();
-                var plan = await _repairPlanner.PrepareAsync(finding, ct).ConfigureAwait(true);
-                if (!plan.IsSuccess || plan.Value is null)
-                {
-                    failed++;
-                    continue;
-                }
-                var result = await _repairExecutor.ExecuteAsync(plan.Value, ct).ConfigureAwait(true);
-                if (result.IsSuccess)
-                {
-                    succeeded++;
-                    affected.Add(finding.MediaId!.Value);
-                }
-                else failed++;
-            }
-            foreach (var mediaId in affected)
-                await RefreshOriginalFindingsAsync(mediaId, ct).ConfigureAwait(true);
-        }
-        finally
-        {
-            ActionFeedbackMessage = SurfaceText.Format("Health.BulkOutcome",
-                "Integrity reconciliation: {0} completed, {1} unresolved, {2} not processed.",
-                succeeded, failed, batch.Count - succeeded - failed);
-            EndBackgroundUpdate();
-        }
-    }
-
     public void CancelPendingRepair()
     {
-        _pendingBulk = [];
         PendingRepair = null;
         RaisePropertyChanged(nameof(HasPendingRepair));
         RaisePropertyChanged(nameof(RepairConfirmationText));
@@ -515,6 +603,15 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
             if (!_metricsRequest.IsCurrent(request) || linked.IsCancellationRequested) return;
             Metrics = snapshot;
             MetricsStatus = null;
+            if (_catalog is not null && !IsLoading)
+            {
+                var order = await new VisualOrderService(_catalog).ReadStateAsync(linked.Token).ConfigureAwait(true);
+                if (_metricsRequest.IsCurrent(request) && !linked.IsCancellationRequested) HasPendingVisualOrder = order?.Pending == true;
+                if (_metricsRequest.IsCurrent(request) && !linked.IsCancellationRequested && !_visualResultAcknowledged && string.IsNullOrEmpty(ActionFeedbackMessage) && order is not null)
+                    ActionFeedbackMessage = order.Pending
+                        ? SurfaceText.Format("Health.VisualOrder.Prepared", "{0} media ready; {1} skipped. Restart Naut to apply the file order.", order.Prepared, order.Skipped)
+                        : SurfaceText.Format("Health.VisualOrder.Applied", "Visual order applied: {0} media; {1} skipped.", order.Applied, order.Skipped);
+            }
         }
         catch (OperationCanceledException) when (linked.IsCancellationRequested)
         {
@@ -529,19 +626,26 @@ public sealed class LibraryHealthViewModel : ScreenStateViewModel, IDisposable
 
     public async Task ClearCacheAsync(CancellationToken cancellationToken = default)
     {
+        if (_disposed || IsLoading || IsBackgroundUpdating) return;
         if (_cacheMaintenance is null)
         {
             ActionFeedbackMessage = "Derived persistent cache cleared.";
             return;
         }
 
+        var request = _scanRequest.Begin();
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, request.CancellationToken, RouteCancellationToken);
         BeginBackgroundUpdate();
         try
         {
-            var deleted = await _cacheMaintenance.ClearAllDerivedCacheAsync(cancellationToken).ConfigureAwait(true);
+            var deleted = await _cacheMaintenance.ClearAllDerivedCacheAsync(linked.Token).ConfigureAwait(true);
             ActionFeedbackMessage = $"Cleared {deleted} cached files.";
             _storageMetrics?.InvalidateSnapshot();
             await LoadMetricsAsync(cancellationToken).ConfigureAwait(true);
+        }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested)
+        {
+            _storageMetrics?.InvalidateSnapshot();
         }
         catch (Exception ex)
         {

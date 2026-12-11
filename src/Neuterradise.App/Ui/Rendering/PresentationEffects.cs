@@ -98,6 +98,7 @@ public static class PresentationEffects
         if (element is EffectView effect && (slot is null || effect.Slot == slot)) effect.Refresh();
         if (element is BackdropView backdrop && slot is null) backdrop.RefreshActivity();
         if (element is SceneMotionView motion && slot is null) motion.RefreshActivity();
+        if (element is AnimatedArtworkView animated && slot is null) animated.RefreshActivity();
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
             RefreshTree(VisualTreeHelper.GetChild(element, i), slot);
     }

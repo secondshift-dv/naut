@@ -23,6 +23,7 @@ internal sealed class ArtworkCompositionView : Grid
     private readonly Grid _output = new();
     private readonly Grid _sourceHost = new();
     private readonly List<Storyboard> _motion = [];
+    private readonly List<AnimatedArtworkView> _animatedImages = [];
     private readonly ArtworkPlan _plan;
     private readonly List<(int Index, string SlotId, SceneBannerView View)> _bannerLayers = [];
     private string? _bannerSlotsJson;
@@ -56,7 +57,13 @@ internal sealed class ArtworkCompositionView : Grid
                 _bannerLayers.Add((layer.BannerIndex, layer.BannerSlotId, banner));
                 content = banner;
             }
-            else content = layer.Kind == "image"
+            else if (layer.Kind == "animated-image" && layer.AssetPath is { } path)
+            {
+                var image = new AnimatedArtworkView(path);
+                _animatedImages.Add(image);
+                content = image;
+            }
+            else content = layer.Kind is "image" or "animated-image"
                 ? new SkImageView { Source = ImageRef.FromPath(layer.AssetPath, 1600), PlaceholderToken = "transparent", IsHitTestVisible = false }
                 : role(layer.Kind);
             if (content is null) continue;
@@ -255,6 +262,7 @@ internal sealed class ArtworkCompositionView : Grid
     public void SetActive(bool active)
     {
         _active = active;
+        foreach (var image in _animatedImages) image.SetActive(active);
         UpdateMotion();
         if (!active) ResetBanners();
         else RefreshBanners();

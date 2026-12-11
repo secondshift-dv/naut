@@ -177,6 +177,8 @@ public sealed class AppBootstrapper
                 await Task.Run(() => naming.MigrateVaultAsync(initialization.Created, mediaNamingProgress, cancellationToken),
                     cancellationToken).ConfigureAwait(true);
             }
+            await Task.Run(() => new Neuterradise.App.Maintenance.VisualOrderService(catalog)
+                .ApplyPendingAsync(mediaNamingProgress, cancellationToken), cancellationToken).ConfigureAwait(true);
             CompleteStage(StartupStage.SchemaReadyToRecoveryComplete);
 
             var gateResult = await gate.EvaluateAsync(cancellationToken).ConfigureAwait(true);

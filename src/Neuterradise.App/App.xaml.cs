@@ -874,6 +874,7 @@ public partial class App : Application
             RequestVaultRenameAsync = RenameVaultAndRestartAsync,
             RequestVaultMoveAsync = MoveVaultAndRestartAsync,
             RequestVaultChangeAsync = ChangeVaultAndRestartAsync,
+            RequestVisualOrderRestartAsync = RestartForVisualOrderAsync,
         };
 
         _shutdown = new ShutdownCoordinator(
@@ -892,6 +893,16 @@ public partial class App : Application
         if (_acceptanceRoots is not null)
             AcceptanceMeasurements.Observe(productRoot, _window, _acceptanceRoots.AppState.Root);
         StartFigurePrewarm(context);
+    }
+
+    private async Task<VaultTransitionCommandResult> RestartForVisualOrderAsync()
+    {
+        var unavailable = ValidateVaultTransitionAvailability("visual_order");
+        if (unavailable is not null) return unavailable;
+        if (!TryReserveVaultTransition()) return VaultTransitionCommandResult.Failed("VAULT_TRANSITION_ACTIVE", "A Vault transition is already in progress.");
+        return await ExecuteVaultTransitionAndRestartAsync(
+            UI.T("Health.VisualOrder.Analyzing", "Organizing media..."), "VISUAL_ORDER_RESTART_FAILED",
+            _ => Task.FromResult(VaultTransitionCommandResult.Success())).ConfigureAwait(true);
     }
 
     private async Task<VaultTransitionCommandResult> RenameVaultAndRestartAsync(string requestedName)
