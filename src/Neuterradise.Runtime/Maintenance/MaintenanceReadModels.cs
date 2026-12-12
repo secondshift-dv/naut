@@ -65,7 +65,10 @@ public sealed record HealthMediaItem(
     long RowVersion = 0,
     string? BundleSha256 = null,
     string? OriginalHealthStatus = null,
-    bool HasStablePublishedOwner = false, string? OwnerManagedRelativePath = null);
+    bool HasStablePublishedOwner = false, string? OwnerManagedRelativePath = null,
+    VisualOrderInputs? VisualInputs = null);
+
+public sealed record VisualOrderInputs(string Identity, long? DurationMilliseconds, byte[]? CachedPayload);
 
 public sealed record HealthSourceCleanupItem(
     Guid ImportItemId,

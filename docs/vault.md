@@ -30,7 +30,7 @@ Use **Settings → Vault** to rename the active Vault or choose a custom icon (P
 
 ## Catalog compatibility and upgrades
 
-Naut v0.0.48 uses Catalog Schema 5. Opening a recognized older Vault automatically applies the necessary migrations in order; each transition commits atomically and preserves existing collection identities, associations and presentation selections. Unknown or incompatible catalogs are rejected, not reset.
+Naut v0.0.48 and later use Catalog Schema 5. Opening a recognized older Vault automatically applies the necessary migrations in order; each transition commits atomically and preserves existing collection identities, associations and presentation selections. Unknown or incompatible catalogs are rejected, not reset.
 
 | Catalog transition | Introduced in |
 | --- | --- |
@@ -55,7 +55,7 @@ When available, choose Restore original to supply a matching source file (or mod
 
 ## Organize media filenames
 
-Choose **Organize Media** in Vault Health to group similar images and videos within each owning Profile by adding a six-digit filename prefix. Imports calculate optional background fingerprints but do not reorder existing files. Organization fills missing fingerprints on demand and requests a controlled restart only when needed. Original contents and Media IDs remain unchanged, so Cover and Banner selections remain linked. Locked or unavailable items are skipped when their existing placement can safely remain authoritative; other eligible items continue. Repeat organization after correcting unavailable files. Groups above 4,096 media are skipped. Models are not visually reordered. Similarity is approximate, and animated images use still thumbnails. **Clear All Cache** removes regenerable cache data; **Clear All Results** clears displayed findings. Neither removes originals or persisted fingerprints.
+Choose **Organize Media** in Vault Health to group similar images and videos within each owning Profile by adding a six-digit filename prefix. Imports calculate optional background fingerprints but do not reorder existing files. The first organization in v0.0.49 records successfully organized groups. Later requests compare catalog inputs and check original file presence and size, then calculate missing fingerprints and similarity ranks only for changed or incomplete Profile/type groups. A controlled restart is requested only if physical filenames need to change. Organize Media does not replace Deep Check Vault. Original contents and Media IDs remain unchanged, so Cover and Banner selections remain linked. Locked or unavailable items are skipped when their existing placement can safely remain authoritative; other eligible items continue. Repeat organization after correcting unavailable files. Groups above 4,096 media are skipped. Models are not visually reordered. Similarity is approximate, and animated images use still thumbnails. **Clear All Cache** removes regenerable cache data; **Clear All Results** clears displayed findings. Neither removes originals or persisted fingerprints.
 
 ## Review Profile text findings
 

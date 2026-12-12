@@ -198,13 +198,23 @@ public sealed class HealthReads
     public async Task<IReadOnlyList<HealthMediaItem>> GetHealthMediaItemsAsync(
         Guid? assetId = null,
         Guid? ownerProfileId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool visualOrderOnly = false)
     {
         await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken)
             .ConfigureAwait(false);
 
         await using var command = connection.CreateCommand();
-        var sql = """
+        var visualColumns = visualOrderOnly
+            ? ", json_array(md.duration_ms, thumb.state, thumb.sha256, thumb.relative_path, thumb.byte_length), md.duration_ms, fp.fingerprint"
+            : "";
+        var visualJoins = visualOrderOnly ? """
+            LEFT JOIN media_metadata md ON md.media_id=a.media_id AND a.media_type='VIDEO'
+            LEFT JOIN media_assets thumb ON thumb.media_id=a.media_id AND thumb.role='THUMBNAIL' AND a.media_type='IMAGE'
+            LEFT JOIN media_visual_fingerprints fp ON fp.media_id=a.media_id AND fp.source_sha256=a.sha256
+                AND fp.algorithm_version=$algorithm AND fp.thumbnail_sha256 IS thumb.sha256
+                AND ((a.media_type='IMAGE' AND thumb.state='READY') OR (a.media_type='VIDEO' AND md.duration_ms>0))
+            """ : "";
+        var sql = $$"""
             SELECT a.media_id, a.media_type,
                    coalesce(a.current_managed_file_name, a.original_file_name, '') AS file_name,
                    a.media_storage_token, a.sha256, coalesce(a.byte_length, 0),
@@ -221,13 +231,19 @@ public sealed class HealthReads
                        AND NOT EXISTS (SELECT 1 FROM trash_entries t WHERE t.state IN ('PENDING','EXECUTING')
                            AND ((t.entity_type = 'MEDIA' AND t.entity_id = a.media_id)
                              OR (t.entity_type = 'PROFILE' AND t.entity_id = p.profile_id)))
-                       AND NOT EXISTS (SELECT 1 FROM import_cancel_media_reservations reservation WHERE reservation.media_id = a.media_id)), p.current_managed_relative_path
+                       AND NOT EXISTS (SELECT 1 FROM import_cancel_media_reservations reservation WHERE reservation.media_id = a.media_id)), p.current_managed_relative_path{{visualColumns}}
             FROM media a
             LEFT JOIN canonical_original_health health ON health.media_id = a.media_id
             LEFT JOIN profile_media pa ON pa.media_id = a.media_id AND pa.relation_type = $ownerRelation
             LEFT JOIN profiles p ON p.profile_id = pa.profile_id
+            {{visualJoins}}
             WHERE 1=1
             """;
+        if (visualOrderOnly)
+        {
+            sql += " AND a.state='ACTIVE' AND a.trashed_at_ms IS NULL AND a.media_type IN ('IMAGE','VIDEO')";
+            command.Parameters.AddWithValue("$algorithm", VisualFingerprint.AlgorithmVersion);
+        }
 
         if (assetId.HasValue)
         {
@@ -269,7 +285,10 @@ public sealed class HealthReads
                 RowVersion: reader.GetInt64(13),
                 BundleSha256: reader.IsDBNull(14) ? null : reader.GetString(14),
                 OriginalHealthStatus: reader.IsDBNull(15) ? null : reader.GetString(15),
-                HasStablePublishedOwner: !reader.IsDBNull(16) && reader.GetBoolean(16), OwnerManagedRelativePath: reader.IsDBNull(17) ? null : reader.GetString(17)));
+                HasStablePublishedOwner: !reader.IsDBNull(16) && reader.GetBoolean(16), OwnerManagedRelativePath: reader.IsDBNull(17) ? null : reader.GetString(17),
+                VisualInputs: visualOrderOnly ? new VisualOrderInputs(reader.GetString(18),
+                    reader.IsDBNull(19) ? null : reader.GetInt64(19),
+                    reader.IsDBNull(20) ? null : (byte[])reader.GetValue(20)) : null));
         }
 
         return results;

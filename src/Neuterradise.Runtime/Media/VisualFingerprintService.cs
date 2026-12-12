@@ -51,12 +51,28 @@ public sealed class VisualFingerprintService(CatalogDb catalog, ExternalToolReso
         command.Parameters.AddWithValue("$thumb", (object?)thumb?.Sha256 ?? DBNull.Value);
         command.Parameters.AddWithValue("$version", VisualFingerprint.AlgorithmVersion);
         if (await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is not byte[] bytes) return null;
-        if (source.MediaType == MediaType.Video)
+        return DecodeCachedPayload(bytes, source.MediaType, source.DurationMilliseconds);
+    }
+
+    internal static VisualFingerprint? DecodeCachedPayload(byte[]? bytes, MediaType type, long? duration)
+    {
+        if (bytes is null) return null;
+        if (type == MediaType.Video)
         {
-            if (bytes.Length != 72 || BinaryPrimitives.ReadInt64LittleEndian(bytes) != source.DurationMilliseconds) return null;
+            if (bytes.Length != 72 || BinaryPrimitives.ReadInt64LittleEndian(bytes) != duration) return null;
             bytes = bytes[8..];
         }
-        return VisualFingerprint.Deserialize(bytes, source.MediaType);
+        return VisualFingerprint.Deserialize(bytes, type);
+    }
+
+    internal static byte[] EncodeCachedPayload(VisualFingerprint fingerprint, long? duration)
+    {
+        var bytes = fingerprint.Serialize();
+        if (duration is not long ms) return bytes;
+        var payload = new byte[bytes.Length + 8];
+        BinaryPrimitives.WriteInt64LittleEndian(payload, ms);
+        bytes.CopyTo(payload, 8);
+        return payload;
     }
 
     public async Task<VisualFingerprint?> EnsureAsync(Guid id, CancellationToken ct = default)
@@ -101,15 +117,8 @@ public sealed class VisualFingerprintService(CatalogDb catalog, ExternalToolReso
         command.Parameters.AddWithValue("$source", source.Sha256!);
         command.Parameters.AddWithValue("$thumb", (object?)thumb?.Sha256 ?? DBNull.Value);
         command.Parameters.AddWithValue("$version", VisualFingerprint.AlgorithmVersion);
-        var bytes = result.Serialize();
         var duration = source.MediaType == MediaType.Video ? source.DurationMilliseconds : null;
-        if (duration is long ms)
-        {
-            var payload = new byte[bytes.Length+8];
-            BinaryPrimitives.WriteInt64LittleEndian(payload,ms);
-            bytes.CopyTo(payload,8);
-            bytes = payload;
-        }
+        var bytes = EncodeCachedPayload(result, duration);
         command.Parameters.AddWithValue("$duration",(object?)duration ?? DBNull.Value);
         command.Parameters.AddWithValue("$fingerprint", bytes);
         command.Parameters.AddWithValue("$now", DbTime.Format(DateTimeOffset.UtcNow));

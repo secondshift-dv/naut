@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Security.Cryptography;
 using Neuterradise.App.Media;
 using Neuterradise.App.SystemServices.Database;
 using Neuterradise.App.SystemServices.Resources;
@@ -7,8 +8,10 @@ using Neuterradise.App.SystemServices.Storage;
 namespace Neuterradise.App.Maintenance;
 
 public sealed record VisualOrderItem(Guid MediaId, string SourceSha256, int Rank = 0);
-public sealed record VisualOrderGroup(Guid OwnerId, MediaType Type, VisualOrderItem[] Items);
-public sealed record VisualOrderState(VisualOrderGroup[] Groups, int Prepared, int Skipped, int Applied)
+public sealed record VisualOrderGroup(Guid OwnerId, MediaType Type, VisualOrderItem[] Items, string? InputSignature = null);
+public sealed record VisualOrderReceipt(Guid OwnerId, MediaType Type, string Signature);
+public sealed record VisualOrderState(VisualOrderGroup[] Groups, int Prepared, int Skipped, int Applied,
+    VisualOrderReceipt[]? Completed = null)
 {
     public bool Pending => Groups.Length > 0;
 }
@@ -31,6 +34,7 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
                 return null;
             if (state.Groups.Any(group => group is null || group.OwnerId == Guid.Empty
                 || group.Type is not (MediaType.Image or MediaType.Video)
+                || (group.InputSignature is not null && !ValidSignature(group.InputSignature))
                 || group.Items is null || group.Items.Length is < 1 or > MaximumGroupSize
                 || group.Items.Any(item => item is null || item.MediaId == Guid.Empty || item.SourceSha256 is null
                     || item.SourceSha256.Length != 64 || item.Rank < 0 || item.Rank > 999999)
@@ -39,6 +43,11 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
                 return null;
             if (state.Groups.Select(g => (g.OwnerId, g.Type)).Distinct().Count() != state.Groups.Length)
                 return null;
+            // Old states lack receipts. Invalid optional evidence must not discard a valid pending plan.
+            if (state.Completed is { } receipts && (receipts.Any(r => r is null || r.OwnerId == Guid.Empty
+                || r.Type is not (MediaType.Image or MediaType.Video) || !ValidSignature(r.Signature))
+                || receipts.Select(r => (r.OwnerId, r.Type)).Distinct().Count() != receipts.Length))
+                state = state with { Completed = null };
             return state;
         }
         catch (JsonException) { return null; }
@@ -51,13 +60,17 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
         CancellationToken ct = default)
     {
         using var admission = catalog.MutationAdmission.Enter(nameof(PrepareAsync));
-        if ((await ReadStateAsync(ct).ConfigureAwait(false)) is { Pending: true })
-            await SaveAsync(new VisualOrderState([], 0, 0, 0), CancellationToken.None).ConfigureAwait(false);
+        var previous = await ReadStateAsync(ct).ConfigureAwait(false);
+        var retained = previous?.Completed ?? [];
+        if (previous is { Pending: true })
+            await SaveAsync(new VisualOrderState([], 0, 0, 0, retained), CancellationToken.None).ConfigureAwait(false);
         var media = await ReadActiveAsync(ct).ConfigureAwait(false);
+        var receipts = retained.ToDictionary(r => (r.OwnerId, r.Type));
+        var completed = new List<VisualOrderReceipt>();
+        var dirty = new List<HealthMediaItem[]>();
         var groups = new List<VisualOrderGroup>();
         var processed = 0;
         var skipped = 0;
-        progress?.Report((0, media.Length));
         foreach (var group in media.GroupBy(m => (m.OwnerProfileId, m.MediaType))
             .OrderBy(g => g.Key.OwnerProfileId).ThenBy(g => g.Key.MediaType))
         {
@@ -66,11 +79,22 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
             if (group.Key.OwnerProfileId is not Guid owner || items.Length > MaximumGroupSize)
             {
                 skipped += items.Length;
-                processed += items.Length;
-                progress?.Report((processed, media.Length));
                 continue;
             }
-
+            if (receipts.TryGetValue((owner, group.Key.MediaType), out var receipt)
+                && GroupSignature(items, includePlacement: true) == receipt.Signature
+                && items.All(item => { ct.ThrowIfCancellationRequested(); return Available(item); }))
+                completed.Add(receipt);
+            else
+                dirty.Add(items);
+        }
+        var total = dirty.Sum(items => items.Length);
+        progress?.Report((0, total));
+        foreach (var items in dirty)
+        {
+            ct.ThrowIfCancellationRequested();
+            var owner = items[0].OwnerProfileId!.Value;
+            var type = items[0].MediaType;
             var values = new List<(Guid Id, VisualFingerprint Fingerprint)>(items.Length);
             foreach (var item in items)
             {
@@ -78,7 +102,8 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
                 try
                 {
                     if (!Eligible(item) || !Available(item)) continue;
-                    var fingerprint = await _fingerprints.ReadCachedAsync(item.MediaId, ct).ConfigureAwait(false);
+                    var fingerprint = VisualFingerprintService.DecodeCachedPayload(item.VisualInputs?.CachedPayload,
+                        item.MediaType, item.VisualInputs?.DurationMilliseconds);
                     if (fingerprint is null)
                     {
                         using var permit = await ResourceGovernor.Shared.AcquireAsync(ResourceClass.MediaDerivation, ct).ConfigureAwait(false);
@@ -95,7 +120,7 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
                 finally
                 {
                     processed++;
-                    progress?.Report((processed, media.Length));
+                    progress?.Report((processed, total));
                 }
             }
             skipped += items.Length - values.Count;
@@ -111,11 +136,32 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
                 do { rank++; } while (reserved.Contains(rank));
                 return new VisualOrderItem(id,byId[id].Sha256!,rank);
             }).ToArray();
-            if (planned.All(item => IsAtRank(byId[item.MediaId], item.Rank))) continue;
-            groups.Add(new VisualOrderGroup(owner, group.Key.MediaType, planned));
+            // Bind receipts to the exact fingerprints used, including newly prepared ones.
+            // Partial groups remain dirty so unavailable originals and derivatives can be retried.
+            HealthMediaItem[]? expected = null;
+            if (values.Count == items.Length)
+            {
+                var byFingerprint = values.ToDictionary(v => v.Id, v => v.Fingerprint);
+                expected = items.Select(item => item with
+                {
+                    VisualInputs = item.VisualInputs! with
+                    {
+                        CachedPayload = VisualFingerprintService.EncodeCachedPayload(byFingerprint[item.MediaId],
+                            item.VisualInputs!.DurationMilliseconds)
+                    }
+                }).ToArray();
+            }
+            if (planned.All(item => IsAtRank(byId[item.MediaId], item.Rank)))
+            {
+                if (expected is not null)
+                    completed.Add(new VisualOrderReceipt(owner, type, GroupSignature(expected, includePlacement: true)));
+                continue;
+            }
+            groups.Add(new VisualOrderGroup(owner, type, planned,
+                expected is null ? null : GroupSignature(expected, includePlacement: false)));
         }
         ct.ThrowIfCancellationRequested();
-        var state = new VisualOrderState(groups.ToArray(), groups.Sum(g => g.Items.Length), skipped, 0);
+        var state = new VisualOrderState(groups.ToArray(), groups.Sum(g => g.Items.Length), skipped, 0, completed.ToArray());
         try
         {
             await SaveAsync(state, ct).ConfigureAwait(false);
@@ -125,7 +171,7 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // SQLite may have committed just before cancellation was observed.
-            await SaveAsync(new VisualOrderState([], 0, 0, 0), CancellationToken.None).ConfigureAwait(false);
+            await SaveAsync(new VisualOrderState([], 0, 0, 0, retained), CancellationToken.None).ConfigureAwait(false);
             throw;
         }
     }
@@ -138,6 +184,8 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
         var current = (await ReadActiveAsync(ct).ConfigureAwait(false))
             .GroupBy(m => (m.OwnerProfileId, m.MediaType)).ToDictionary(g => g.Key, g => g.ToArray());
         var naming = new ManagedMediaNamingMigration(catalog);
+        var completed = (state.Completed ?? []).ToDictionary(r => (r.OwnerId, r.Type));
+        var fullyApplied = new List<VisualOrderGroup>();
         var applied = 0;
         var skipped = state.Skipped;
         var processed = 0;
@@ -153,6 +201,15 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
                 progress?.Report((processed, total));
                 continue;
             }
+            // Exclude placement names from the input signature so interrupted renames can resume.
+            if (group.InputSignature is not null && GroupSignature(members, includePlacement: false) != group.InputSignature)
+            {
+                skipped += group.Items.Length;
+                processed += group.Items.Length;
+                progress?.Report((processed, total));
+                continue;
+            }
+            var before = applied;
             var byId = members.ToDictionary(m => m.MediaId);
             var selected = group.Items.Select(item => item.MediaId).ToHashSet();
             var reserved = ReservedRanks(members.Where(m => !selected.Contains(m.MediaId)));
@@ -168,8 +225,25 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
                 else skipped++;
                 progress?.Report((++processed, total));
             }
+            if (group.InputSignature is not null && applied - before == group.Items.Length)
+                fullyApplied.Add(group);
         }
-        await SaveAsync(new VisualOrderState([], state.Prepared, skipped, applied), ct).ConfigureAwait(false);
+        if (fullyApplied.Count > 0)
+        {
+            // Startup owns the exclusive Vault lock. Record committed names, not speculative targets.
+            var settled = (await ReadActiveAsync(ct).ConfigureAwait(false))
+                .GroupBy(m => (m.OwnerProfileId, m.MediaType)).ToDictionary(g => g.Key, g => g.ToArray());
+            foreach (var group in fullyApplied)
+            {
+                if (!settled.TryGetValue((group.OwnerId, group.Type), out var members)
+                    || GroupSignature(members, includePlacement: false) != group.InputSignature) continue;
+                var byId = members.ToDictionary(m => m.MediaId);
+                if (group.Items.All(item => byId.TryGetValue(item.MediaId, out var media) && IsAtRank(media, item.Rank)))
+                    completed[(group.OwnerId, group.Type)] = new VisualOrderReceipt(group.OwnerId, group.Type,
+                        GroupSignature(members, includePlacement: true));
+            }
+        }
+        await SaveAsync(new VisualOrderState([], state.Prepared, skipped, applied, completed.Values.ToArray()), ct).ConfigureAwait(false);
     }
 
     public async Task CancelPendingAsync(CancellationToken ct = default)
@@ -177,13 +251,28 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
         using var admission = catalog.MutationAdmission.Enter(nameof(CancelPendingAsync));
         var state = await ReadStateAsync(ct).ConfigureAwait(false);
         if (state is { Pending: true })
-            await SaveAsync(new VisualOrderState([], 0, 0, 0), ct).ConfigureAwait(false);
+            await SaveAsync(new VisualOrderState([], 0, 0, 0, state.Completed), ct).ConfigureAwait(false);
     }
 
     private async Task<HealthMediaItem[]> ReadActiveAsync(CancellationToken ct) =>
-        (await catalog.HealthReads.GetHealthMediaItemsAsync(cancellationToken: ct).ConfigureAwait(false))
-        .Where(m => m.State == MediaState.Active && !m.IsTrashed && m.MediaType is MediaType.Image or MediaType.Video)
-        .ToArray();
+        (await catalog.HealthReads.GetHealthMediaItemsAsync(cancellationToken: ct, visualOrderOnly: true)
+            .ConfigureAwait(false)).ToArray();
+
+    private static bool ValidSignature(string? value) =>
+        value is { Length: 64 } && value.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static string GroupSignature(HealthMediaItem[] members, bool includePlacement) =>
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Version = VisualFingerprint.AlgorithmVersion,
+            Members = members.OrderBy(m => m.MediaId).Select(m => new
+            {
+                m.MediaId, m.MediaType, m.OwnerProfileId, m.OwnerDisplayName, m.OwnerManagedRelativePath,
+                m.CurrentManagedRelativePath, Name = includePlacement ? m.CurrentManagedFileName : null,
+                m.Extension, m.Sha256, m.ByteLength, m.OriginalHealthStatus, m.HasStablePublishedOwner,
+                m.VisualInputs
+            })
+        })));
 
     private bool IsAtRank(HealthMediaItem media, int rank) =>
         _planner.EnumerateMediaNames(media.CurrentManagedRelativePath!, media.OwnerDisplayName!, media.MediaId,
