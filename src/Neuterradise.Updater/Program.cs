@@ -77,7 +77,10 @@ public static class Program
 
         try
         {
-            var result = await ReplacementEngine.ExecuteAsync(handoffPath, handoffSha256, manifestSha256, parentPid, launchApp, cts.Token);
+            using var progress = launchApp && parentPid is > 0 && OperatingSystem.IsWindows()
+                ? UpdaterProgressWindow.TryCreate() : null;
+            var result = await ReplacementEngine.ExecuteAsync(handoffPath, handoffSha256, manifestSha256, parentPid,
+                launchApp, cts.Token, progress: progress is null ? null : progress.Report);
             if (!result.Success)
             {
                 Console.Error.WriteLine($"Updater failed: {result.Error}");

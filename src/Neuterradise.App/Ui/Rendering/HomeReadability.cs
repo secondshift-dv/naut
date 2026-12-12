@@ -63,7 +63,7 @@ public static class HomeReadability
         })
         {
             var text = Text($"{label}: {value}", "micro", 1);
-            rows.Children.Add(UI.H(4, new IconView(icon, 12, "onHeroPrimary"), text));
+            rows.Children.Add(UI.H(4, new IconView(icon, 12, "onHeroPrimary") { ArtworkOutline = true }, text));
         }
         return rows;
     }

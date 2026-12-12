@@ -992,6 +992,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
             Background = theme.Brush("transparent"), Foreground = theme.Brush(color),
             BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center,
         };
+        if (plan.OpenButtonStyle is { } actionStyle) theme.SetButtonScope(action, actionStyle);
         theme.TrackArtworkButton(action, color);
         if (open is not null) action.Click += (_, _) => open();
         var panel = UI.Grid("*", "auto,*,auto,auto");
@@ -1016,7 +1017,8 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
             var scale = plan.FitScale(args.NewSize.Width, args.NewSize.Height);
             if (visuals is not null)
                 scale = Math.Min(scale, Math.Clamp(args.NewSize.Height / (Math.Max(24, (labelSize + (metadata is null ? 0 : metadataSize)) * 1.25)), .25, 1));
-            left.Width = left.Height = right.Width = right.Height = action.Height = 24 * scale;
+            left.Width = left.Height = right.Width = right.Height = 24 * scale;
+            action.Height = (plan.OpenButtonStyle is null ? 24 : 20) * scale;
             foreach (var button in new[] { left, right })
                 if (button.Content is IconView icon) icon.Width = icon.Height = 14 * scale;
             action.MaxWidth = Math.Max(0, args.NewSize.Width * 0.42);

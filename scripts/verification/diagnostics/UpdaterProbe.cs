@@ -13,8 +13,110 @@ using Neuterradise.Updater;
 
 static void Require(bool value, string message) { if (!value) throw new InvalidOperationException(message); }
 static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+if (args.Length == 0)
+{
+    // The copied, synthetic launcher is a console-only process used to observe a restart.
+    File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "launcher-restarted.marker"), "started");
+    return;
+}
+if (args.Length == 5 && args[0] == "--replacement-child")
+{
+    var phase = args[4];
+    var result = await ReplacementEngine.ExecuteAsync(args[1], args[2], args[3], null, false,
+        progress: progress =>
+        {
+            if (phase == progress.Phase.ToString())
+            {
+                Console.WriteLine("CRASH_POINT " + phase);
+                Console.Out.Flush();
+                Thread.Sleep(Timeout.Infinite);
+            }
+        });
+    Environment.ExitCode = result.Success ? 0 : 2;
+    return;
+}
 var root = Path.GetFullPath(args[0]);
 Directory.CreateDirectory(root);
+if (args.Length > 1 && args[1] == "--replacement-benchmark")
+{
+    var distribution = Path.GetFullPath(args[2]);
+    var target = UpdateManifest.Parse(File.ReadAllText(Path.Combine(distribution, "update.json")));
+    var package = Path.Combine(distribution, "naut");
+    var benchInstallParent = args.Length > 3 ? Path.GetFullPath(args[3]) : root;
+    if (Directory.EnumerateFileSystemEntries(root).Any()
+        || !Directory.Exists(benchInstallParent) || Directory.EnumerateFileSystemEntries(benchInstallParent).Any())
+        throw new InvalidOperationException("Replacement benchmark requires fresh, empty fixture roots.");
+    UpdatePathGuard.Resolve(benchInstallParent);
+    var benchInstall = new InstallPaths(Path.Combine(benchInstallParent, "install"));
+    var appState = new AppStatePaths(Path.Combine(root, "state"));
+    var vault = Path.Combine(root, "vault");
+    Directory.CreateDirectory(vault);
+    File.WriteAllText(Path.Combine(vault, "sentinel"), "unchanged");
+    var vaultBefore = ReadVaultInventory(vault);
+    var operation = Guid.NewGuid();
+    var benchPayload = Path.Combine(appState.UpdateStagingPath, operation.ToString("D"));
+    Directory.CreateDirectory(benchPayload);
+    Directory.CreateDirectory(benchInstall.Root);
+    foreach (var file in Directory.EnumerateFiles(package, "*", SearchOption.AllDirectories))
+    {
+        var relative = Path.GetRelativePath(package, file);
+        foreach (var destination in new[] { Path.Combine(benchInstall.Root, relative), Path.Combine(benchPayload, relative) })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(file, destination);
+        }
+    }
+    var originalIdentity = UpdateBackupIdentity.Compute(benchInstall.Root);
+    var tools = appState.GetUpdateToolsPath(operation);
+    Directory.CreateDirectory(tools);
+    var benchHandoffPath = Path.Combine(tools, "handoff.json");
+    var benchHandoff = new UpdateHandoff(operation, benchPayload, benchInstall.Root, target, vault, DateTimeOffset.UtcNow.AddMinutes(5));
+    var bytes = JsonSerializer.SerializeToUtf8Bytes(benchHandoff, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+    await File.WriteAllBytesAsync(benchHandoffPath, bytes);
+    var store = new UpdateStateStore(appState);
+    await store.PublishHandoffPendingAsync(operation, handoffSha256: Hash(bytes),
+        manifestAuthoritySha256: target.ComputeAuthoritySha256());
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    var phaseTimings = new List<(ReplacementPhase Phase, long ElapsedMs)>();
+    var copyCounts = new List<int>();
+    var result = await ReplacementEngine.ExecuteAsync(benchHandoffPath, Hash(bytes), target.ComputeAuthoritySha256(),
+        null, false, progress: value =>
+        {
+            if (phaseTimings.Count == 0 || phaseTimings[^1].Phase != value.Phase)
+                phaseTimings.Add((value.Phase, watch.ElapsedMilliseconds));
+            if (value.Phase == ReplacementPhase.Copying) copyCounts.Add(value.CompletedFiles);
+        });
+    var replacementMs = watch.ElapsedMilliseconds;
+    Require(result.Success, "Replacement benchmark failed: " + result.Error);
+    Require(copyCounts.Count >= 2 && copyCounts[0] == 0 && copyCounts[^1] == target.Files.Count + 1
+        && copyCounts.SequenceEqual(copyCounts.Order()), "Replacement progress count is inconsistent.");
+    Require(phaseTimings.Select(x => x.Phase).SequenceEqual(new[] { ReplacementPhase.ValidatingHandoff,
+        ReplacementPhase.Copying, ReplacementPhase.VerifyingStaging, ReplacementPhase.RecordingBackup,
+        ReplacementPhase.VerifyingBackup, ReplacementPhase.Installing, ReplacementPhase.VerifyingInstallation,
+        ReplacementPhase.Completed }), "Replacement progress phase order is inconsistent.");
+    for (var i = 0; i + 1 < phaseTimings.Count; i++)
+        Console.WriteLine($"REPLACEMENT_PHASE={phaseTimings[i].Phase};MS={phaseTimings[i+1].ElapsedMs-phaseTimings[i].ElapsedMs}");
+    var benchBackup = benchInstall.Root + ".backup." + operation.ToString("N");
+    watch.Restart();
+    var reconciled = await new UpdateStartupRecovery(appState, benchInstall, vault).ReconcileAsync();
+    var reconcileMs = watch.ElapsedMilliseconds;
+    Require(reconciled.CanContinue && reconciled.ReplacementInstalled && reconciled.OperationId == operation,
+        "Benchmark startup reconciliation failed: " + reconciled.SafeError);
+    Require(UpdateBackupIdentity.Compute(benchBackup) == originalIdentity && vaultBefore.SequenceEqual(ReadVaultInventory(vault)),
+        "Replacement benchmark changed backup or Vault.");
+    Require(new UpdatePackageValidator(benchInstall).Validate(target, benchInstall.Root).IsAccepted, "Benchmark target validation failed.");
+    await store.PublishCatalogWriteStartedAsync(operation, benchBackup);
+    watch.Restart();
+    await store.PublishCleanupPendingAsync(operation, benchBackup);
+    var retired = await new UpdateTerminalCleanup(appState, benchInstall, vault).CleanupAsync(operation, benchBackup);
+    Require(retired.Success, "Benchmark cleanup failed: " + retired.SafeError);
+    await store.PublishCompletedAsync(operation);
+    var cleanupMs = watch.ElapsedMilliseconds;
+    Require(!Directory.Exists(benchBackup) && !Directory.Exists(benchPayload) && !Directory.Exists(tools)
+        && vaultBefore.SequenceEqual(ReadVaultInventory(vault)), "Benchmark terminal cleanup or Vault isolation failed.");
+    Console.WriteLine($"REPLACEMENT_BENCHMARK=PASS;SOURCE_VOLUME={Path.GetPathRoot(benchPayload)};INSTALL_VOLUME={Path.GetPathRoot(benchInstall.Root)};FILES={target.Files.Count};BYTES={target.Files.Sum(f => f.ByteLength)};REPLACEMENT_MS={replacementMs};RECONCILE_MS={reconcileMs};CLEANUP_MS={cleanupMs};BACKUP_SHA256={originalIdentity}");
+    return;
+}
 if (args.Length > 1 && args[1] == "--replace-package")
 {
     var baselineZip = args[2];
@@ -261,6 +363,9 @@ var cleanupRoot = Path.Combine(root, "cleanup-handle-probe");
 Directory.CreateDirectory(cleanupRoot);
 Directory.Move(alias, Path.Combine(cleanupRoot, "nested-alias"));
 File.WriteAllText(Path.Combine(cleanupRoot, "disposable.txt"), "owned");
+try { UpdateBackupIdentity.Compute(cleanupRoot); throw new Exception("Backup hashing accepted a nested junction"); }
+catch (IOException) { }
+Console.WriteLine("UPDATE_BACKUP_PINNED_TRAVERSAL_REPARSE_REJECT=PASS");
 UpdatePathGuard.DeleteTree(cleanupRoot);
 Require(!Directory.Exists(cleanupRoot) && File.ReadAllText(Path.Combine(vaultRoot, "sentinel")) == "protected", "Handle cleanup traversed junction or failed to delete disposable tree");
 Console.WriteLine("UPDATE_HANDLE_CLEANUP_NO_REPARSE_TRAVERSAL=PASS");
@@ -303,17 +408,177 @@ Require(!(await Replace(handoff)).Success, "Unpublished handoff was accepted");
 await new UpdateStateStore(state).PublishHandoffPendingAsync(op);
 Require(!(await Replace(handoff, new string('1',64))).Success, "Manifest authority mismatch accepted");
 Require(!(await Replace(handoff with { VaultRoot=installRoot })).Success, "Vault overlap replacement accepted");
-var deferredHandoff = handoff with { ShutdownDeadlineUtc = DateTimeOffset.UtcNow.AddMilliseconds(100) };
+var deferredRoot = Path.Combine(root, "deferred");
+var deferredInstall = new InstallPaths(Path.Combine(deferredRoot, "install"));
+var deferredState = new AppStatePaths(Path.Combine(deferredRoot, "state"));
+var deferredOp = Guid.NewGuid();
+var deferredTools = deferredState.GetUpdateToolsPath(deferredOp);
+var deferredPayload = Path.Combine(deferredState.UpdateStagingPath, deferredOp.ToString("D"));
+Directory.CreateDirectory(deferredTools);
+Directory.CreateDirectory(deferredInstall.Root);
+Directory.CreateDirectory(deferredPayload);
+File.WriteAllText(Path.Combine(deferredInstall.Root, "old.marker"), "original");
+var deferredHandoff = new UpdateHandoff(deferredOp, deferredPayload, deferredInstall.Root, manifest,
+    vaultRoot, DateTimeOffset.UtcNow.AddMilliseconds(100));
 var deferredBytes = JsonSerializer.SerializeToUtf8Bytes(deferredHandoff, new JsonSerializerOptions { PropertyNamingPolicy=JsonNamingPolicy.CamelCase });
-await File.WriteAllBytesAsync(handoffPath, deferredBytes);
-var deferred = await ReplacementEngine.ExecuteAsync(handoffPath, Hash(deferredBytes),
+var deferredPath = Path.Combine(deferredTools, "handoff.json");
+await File.WriteAllBytesAsync(deferredPath, deferredBytes);
+var deferredStore = new UpdateStateStore(deferredState);
+await deferredStore.PublishHandoffPendingAsync(deferredOp, handoffSha256: Hash(deferredBytes), manifestAuthoritySha256: manifest.ComputeAuthoritySha256());
+var deferred = await ReplacementEngine.ExecuteAsync(deferredPath, Hash(deferredBytes),
     manifest.ComputeAuthoritySha256(), Environment.ProcessId, false);
-Require(!deferred.Success && File.Exists(Path.Combine(installRoot, "runtime/obsolete.dll"))
-    && !Directory.Exists(installRoot + ".backup." + op.ToString("N")),
+Require(!deferred.Success && File.Exists(Path.Combine(deferredInstall.Root, "old.marker"))
+    && !Directory.Exists(deferredInstall.Root + ".backup." + deferredOp.ToString("N")),
     "Updater mutated InstallRoot before the live parent exited.");
+var deferredReconciled = await new UpdateStartupRecovery(deferredState, deferredInstall, vaultRoot).ReconcileAsync();
+Require(deferredReconciled.CanContinue && deferredReconciled.OperationId == deferredOp
+    && (await deferredStore.LoadAsync())?.AbortReason?.Contains("shutdown deadline") == true,
+    "Shutdown deferral was not durably recorded.");
 Require(File.ReadAllText(Path.Combine(vaultRoot, "sentinel")) == "protected", "Deferred update touched Vault.");
 Console.WriteLine("UPDATE_SHUTDOWN_DEADLINE_DEFERS_WITHOUT_MUTATION=PASS");
+
+var restartRoot = Path.Combine(root, "original-restart");
+var restartInstall = new InstallPaths(Path.Combine(restartRoot, "install"));
+var restartState = new AppStatePaths(Path.Combine(restartRoot, "state"));
+var restartOp = Guid.NewGuid();
+var restartTools = restartState.GetUpdateToolsPath(restartOp);
+var restartPayload = Path.Combine(restartState.UpdateStagingPath, restartOp.ToString("D"));
+Directory.CreateDirectory(restartTools);
+Directory.CreateDirectory(restartInstall.Root);
+foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory, "*", SearchOption.AllDirectories))
+{
+    var destination = Path.Combine(restartInstall.Root, Path.GetRelativePath(AppContext.BaseDirectory, file));
+    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+    File.Copy(file, destination);
+}
+File.Copy(Path.Combine(restartInstall.Root, "check.exe"), Path.Combine(restartInstall.Root, "naut.exe"));
+var restartHandoff = new UpdateHandoff(restartOp, restartPayload, restartInstall.Root, manifest,
+    vaultRoot, DateTimeOffset.UtcNow.AddMinutes(1));
+var restartBytes = JsonSerializer.SerializeToUtf8Bytes(restartHandoff, new JsonSerializerOptions { PropertyNamingPolicy=JsonNamingPolicy.CamelCase });
+var restartPath = Path.Combine(restartTools, "handoff.json");
+File.WriteAllBytes(restartPath, restartBytes);
+var restartStore = new UpdateStateStore(restartState);
+await restartStore.PublishHandoffPendingAsync(restartOp, handoffSha256: Hash(restartBytes), manifestAuthoritySha256: manifest.ComputeAuthoritySha256());
+using (var exitedParent = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c exit 0")
+    { UseShellExecute = false, CreateNoWindow = true })!)
+{
+    await exitedParent.WaitForExitAsync();
+    var failedRestart = await ReplacementEngine.ExecuteAsync(restartPath, Hash(restartBytes), manifest.ComputeAuthoritySha256(),
+        exitedParent.Id, true);
+    Require(!failedRestart.Success && failedRestart.Error!.Contains("payload directory does not exist"), "Missing payload did not fail safely.");
+    var marker = Path.Combine(restartInstall.Root, "launcher-restarted.marker");
+    var timer = System.Diagnostics.Stopwatch.StartNew();
+    while (!File.Exists(marker) && timer.Elapsed < TimeSpan.FromSeconds(15)) await Task.Delay(100);
+    Require(File.Exists(marker), "Original synthetic launcher did not restart.");
+    var recovered = await new UpdateStartupRecovery(restartState, restartInstall, vaultRoot).ReconcileAsync();
+    Require(recovered.CanContinue && !recovered.ReplacementInstalled && recovered.OperationId == restartOp
+        && (await restartStore.LoadAsync())?.AbortReason?.Contains("payload directory does not exist") == true,
+        "Original restart did not preserve failure evidence.");
+}
+Console.WriteLine("UPDATE_ORIGINAL_HEADLESS_LAUNCHER_RESTART=PASS");
+
+foreach (var fault in new[] { "path", "lease" })
+{
+    var unsafeRoot = Path.Combine(root, "unclaimed-diagnostic-" + fault);
+    var unsafeInstall = new InstallPaths(Path.Combine(unsafeRoot, "install"));
+    var unsafeState = new AppStatePaths(Path.Combine(unsafeRoot, "state"));
+    var unsafeOp = Guid.NewGuid();
+    var unsafeTools = unsafeState.GetUpdateToolsPath(unsafeOp);
+    var unsafePayload = Path.Combine(unsafeState.UpdateStagingPath, unsafeOp.ToString("D"));
+    var unsafeStage = unsafeInstall.Root + ".staged." + unsafeOp.ToString("N");
+    Directory.CreateDirectory(unsafeTools);
+    Directory.CreateDirectory(unsafeInstall.Root);
+    Directory.CreateDirectory(unsafePayload);
+    File.WriteAllText(Path.Combine(unsafeInstall.Root, "old.marker"), "original");
+    var unsafeHandoff = new UpdateHandoff(unsafeOp, unsafePayload, unsafeInstall.Root, manifest,
+        vaultRoot, DateTimeOffset.UtcNow.AddMinutes(1));
+    var unsafeBytes = JsonSerializer.SerializeToUtf8Bytes(unsafeHandoff, new JsonSerializerOptions { PropertyNamingPolicy=JsonNamingPolicy.CamelCase });
+    var unsafeHandoffPath = Path.Combine(unsafeTools, "handoff.json");
+    File.WriteAllBytes(unsafeHandoffPath, unsafeBytes);
+    var unsafeStore = new UpdateStateStore(unsafeState);
+    await unsafeStore.PublishHandoffPendingAsync(unsafeOp, handoffSha256: Hash(unsafeBytes), manifestAuthoritySha256: manifest.ComputeAuthoritySha256());
+    ReplacementResult unsafeResult;
+    var expectedDetail = fault == "lease" ? "lease could not be acquired" : "reparse";
+    if (fault == "lease")
+    {
+        using var heldLease = await UpdateOperationLease.AcquireAsync(unsafeState.Root);
+        unsafeResult = await ReplacementEngine.ExecuteAsync(unsafeHandoffPath, Hash(unsafeBytes),
+            manifest.ComputeAuthoritySha256(), null, false);
+    }
+    else
+    {
+        using (var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+            $"/d /c mklink /J \"{unsafeStage}\" \"{vaultRoot}\"") { UseShellExecute = false, CreateNoWindow = true }))
+        {
+            await junction!.WaitForExitAsync();
+            Require(junction.ExitCode == 0, "Unclaimed diagnostic junction fixture failed.");
+        }
+        unsafeResult = await ReplacementEngine.ExecuteAsync(unsafeHandoffPath, Hash(unsafeBytes), manifest.ComputeAuthoritySha256(), null, false);
+    }
+    Require(!unsafeResult.Success && !File.Exists(Path.Combine(unsafeTools, "replacement.claim"))
+        && UpdateFailureDiagnostic.TryRead(unsafeTools, unsafeOp, Hash(unsafeBytes), manifest.ComputeAuthoritySha256()) is { } unsafeDetail
+        && unsafeDetail.Contains(expectedDetail, StringComparison.OrdinalIgnoreCase), "Unclaimed path failure was not recorded.");
+    Require(!UpdateFailureDiagnostic.TryWrite(unsafeTools, unsafeOp, Hash(unsafeBytes), manifest.ComputeAuthoritySha256(), "overwrite")
+        && UpdateFailureDiagnostic.TryRead(unsafeTools, unsafeOp, new string('0',64), manifest.ComputeAuthoritySha256()) is null,
+        "Failure diagnostics accepted overwrite or foreign binding.");
+    if (fault == "path") Directory.Delete(unsafeStage);
+    var unsafeReconciled = await new UpdateStartupRecovery(unsafeState, unsafeInstall, vaultRoot).ReconcileAsync();
+    Require(unsafeReconciled.CanContinue && unsafeReconciled.OperationId == unsafeOp
+        && (await unsafeStore.LoadAsync())?.AbortReason?.Contains(expectedDetail, StringComparison.OrdinalIgnoreCase) == true,
+        "Unclaimed diagnostic did not survive terminal cleanup.");
+    Require(File.ReadAllText(sentinelPath) == "protected", "Unclaimed diagnostic touched Vault.");
+}
+Console.WriteLine("UPDATE_UNCLAIMED_FAILURE_BOUND_DIAGNOSTICS=PASS");
+
 Require((await Replace(handoff with { ShutdownDeadlineUtc = DateTimeOffset.UtcNow.AddMinutes(1) })).Success, "Replacement failed");
+
+var failureRoot = Path.Combine(root, "replacement-failure");
+var failureInstall = new InstallPaths(Path.Combine(failureRoot, "install"));
+var failureState = new AppStatePaths(Path.Combine(failureRoot, "state"));
+var failureOp = Guid.NewGuid();
+var failurePayload = Path.Combine(failureState.UpdateStagingPath, failureOp.ToString("D"));
+var failureTools = failureState.GetUpdateToolsPath(failureOp);
+Directory.CreateDirectory(failureInstall.Root);
+Directory.CreateDirectory(failurePayload);
+Directory.CreateDirectory(failureTools);
+File.WriteAllText(Path.Combine(failureInstall.Root, "old.marker"), "original");
+var failureOriginal = ReadVaultInventory(failureInstall.Root);
+foreach (var file in Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories))
+{
+    var destination = Path.Combine(failurePayload, Path.GetRelativePath(payload, file));
+    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+    File.Copy(file, destination);
+}
+var invalidTarget = Path.Combine(failurePayload, "naut.exe");
+var invalidBytes = File.ReadAllBytes(invalidTarget);
+invalidBytes[0] ^= 0xff;
+File.WriteAllBytes(invalidTarget, invalidBytes);
+var failureHandoff = new UpdateHandoff(failureOp, failurePayload, failureInstall.Root, manifest,
+    vaultRoot, DateTimeOffset.UtcNow.AddMinutes(1));
+var failureBytes = JsonSerializer.SerializeToUtf8Bytes(failureHandoff,
+    new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+var failureHandoffPath = Path.Combine(failureTools, "handoff.json");
+File.WriteAllBytes(failureHandoffPath, failureBytes);
+var failureStore = new UpdateStateStore(failureState);
+await failureStore.PublishHandoffPendingAsync(failureOp, handoffSha256: Hash(failureBytes),
+    manifestAuthoritySha256: manifest.ComputeAuthoritySha256());
+var observerCalled = false;
+var failure = await ReplacementEngine.ExecuteAsync(failureHandoffPath, Hash(failureBytes), manifest.ComputeAuthoritySha256(),
+    null, false, progress: _ => { observerCalled = true; throw new InvalidOperationException("Fixture observer failure"); });
+Require(observerCalled && !failure.Success && failure.Error!.Contains("VerifyingStaging")
+    && failure.Error.Contains("naut.exe"), "Progress observer or actual integrity failure was not isolated.");
+var journal = await new UpdateRecoveryStore(failureState).ReadAsync(failureOp, failureInstall, vaultRoot);
+Require(journal.IsValid && journal.Value!.Step == "ReplacementFailed" && journal.Value.FailureDetail == failure.Error,
+    "Replacement failure was not persisted in its recovery journal.");
+var failedReconciliation = await new UpdateStartupRecovery(failureState, failureInstall, vaultRoot).ReconcileAsync();
+var failedState = await failureStore.LoadAsync();
+Require(failedReconciliation.CanContinue && !failedReconciliation.ReplacementInstalled
+    && failedState?.Cutoff == UpdateStartupCutoff.AbortedNoMutation
+    && failedState.AbortReason!.Contains("VerifyingStaging") && failedState.AbortReason.Contains("naut.exe")
+    && !Directory.Exists(failureTools) && !Directory.Exists(failurePayload)
+    && failureOriginal.SequenceEqual(ReadVaultInventory(failureInstall.Root))
+    && File.ReadAllText(sentinelPath) == "protected", "Failure diagnostic did not survive safe terminal cleanup.");
+Console.WriteLine("UPDATE_PROGRESS_OBSERVER_ISOLATION_AND_FAILURE_DIAGNOSTICS=PASS");
 var backup = installRoot + ".backup." + op.ToString("N");
 var preserved = ReadVaultInventory(backup);
 Require(!(await Replace(handoff)).Success && preserved.SequenceEqual(ReadVaultInventory(backup)),
@@ -441,77 +706,136 @@ foreach (var afterCutoff in new[] { false, true })
     }
 }
 
-var normalHelper = Environment.GetEnvironmentVariable("NAUT_TEST_RECOVERY_EXECUTABLE");
-var crashHelper = Environment.GetEnvironmentVariable("NAUT_TEST_KILL_EXECUTABLE");
-if (!string.IsNullOrWhiteSpace(normalHelper) && !string.IsNullOrWhiteSpace(crashHelper))
+foreach (var phase in new[] { "RecordingBackup", "VerifyingBackup", "VerifyingInstallation",
+    "InvalidInstalledTarget", "InvalidInstalledTargetJournalLocked", "InvalidExternalTarget", "ForeignInstalledTarget",
+    "PostCutoffInvalidTarget", "RestoredWithStaleJournal", "Concurrent" })
 {
-    foreach (var phase in new[] { "BeforeBackupMove", "AfterBackupMove", "AfterInstallMove", "Concurrent" })
+    var testRoot = Path.Combine(root, "actual-" + phase);
+    var testInstall = new InstallPaths(Path.Combine(testRoot, "install"));
+    var testState = new AppStatePaths(Path.Combine(testRoot, "state"));
+    var testOp = Guid.NewGuid();
+    var tools = testState.GetUpdateToolsPath(testOp);
+    var testPayload = Path.Combine(testState.UpdateStagingPath, testOp.ToString("D"));
+    var testBackup = testInstall.Root + ".backup." + testOp.ToString("N");
+    Directory.CreateDirectory(tools);
+    Directory.CreateDirectory(testInstall.Root);
+    File.WriteAllText(Path.Combine(testInstall.Root, "old.marker"), "original");
+    foreach (var path in Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories))
     {
-        var testRoot = Path.Combine(root, "actual-" + phase);
-        var testInstall = new InstallPaths(Path.Combine(testRoot, "install"));
-        var testState = new AppStatePaths(Path.Combine(testRoot, "state"));
-        var testOp = Guid.NewGuid();
-        var tools = testState.GetUpdateToolsPath(testOp);
-        var testPayload = Path.Combine(testState.UpdateStagingPath, testOp.ToString("D"));
-        var testBackup = testInstall.Root + ".backup." + testOp.ToString("N");
-        Directory.CreateDirectory(tools);
-        Directory.CreateDirectory(testInstall.Root);
-        File.WriteAllText(Path.Combine(testInstall.Root, "old.marker"), "original");
-        foreach (var path in Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories))
-        {
-            var dest = Path.Combine(testPayload, Path.GetRelativePath(payload, path));
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            File.Copy(path, dest);
-        }
-        var authority = new UpdateHandoff(testOp, testPayload, testInstall.Root, manifest,
-            vaultRoot, DateTimeOffset.UtcNow.AddMinutes(5));
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(authority, new JsonSerializerOptions { PropertyNamingPolicy=JsonNamingPolicy.CamelCase });
-        var pathToHandoff = Path.Combine(tools, "handoff.json");
-        await File.WriteAllBytesAsync(pathToHandoff, bytes);
-        var store = new UpdateStateStore(testState);
-        await store.PublishHandoffPendingAsync(testOp, handoffSha256: Hash(bytes), manifestAuthoritySha256: manifest.ComputeAuthoritySha256());
-        var original = ReadVaultInventory(testInstall.Root);
-        var recoveryExe = Path.Combine(tools, Path.GetFileName(normalHelper));
-        File.Copy(normalHelper, recoveryExe);
-        System.Diagnostics.ProcessStartInfo Start(string executable, bool recover = false)
-        {
-            var info = new System.Diagnostics.ProcessStartInfo(executable) { UseShellExecute=false, RedirectStandardOutput=true, RedirectStandardError=true, CreateNoWindow=true, WorkingDirectory=tools };
-            if (recover) { info.ArgumentList.Add("--recover"); }
-            else foreach (var a in new[] { "--handoff", pathToHandoff, "--handoff-sha256", Hash(bytes), "--manifest-sha256", manifest.ComputeAuthoritySha256() }) info.ArgumentList.Add(a);
-            info.ArgumentList.Add("--no-launch");
-            return info;
-        }
-        if (phase == "Concurrent")
-        {
-            using var one = System.Diagnostics.Process.Start(Start(recoveryExe))!;
-            using var two = System.Diagnostics.Process.Start(Start(recoveryExe))!;
-            await Task.WhenAll(one.WaitForExitAsync(), two.WaitForExitAsync()).WaitAsync(TimeSpan.FromSeconds(60));
-            Require((one.ExitCode == 0) != (two.ExitCode == 0), "Concurrent helpers did not elect exactly one replacement");
-            Require(original.SequenceEqual(ReadVaultInventory(testBackup)), "Concurrent helper mutated original backup");
-        }
-        else
-        {
-            var info = Start(crashHelper);
-            info.Environment["NAUT_UPDATER_KILL_PHASE"] = phase;
-            using var child = System.Diagnostics.Process.Start(info)!;
-            try
-            {
-                var line = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30));
-                Require(line == "CRASH_POINT " + phase, "Updater did not reach " + phase + ": " + line);
-                child.Kill(); await child.WaitForExitAsync();
-                Console.WriteLine($"ACTUAL_UPDATER_KILL {phase} exit={child.ExitCode}");
-            }
-            finally { if (!child.HasExited) { child.Kill(); await child.WaitForExitAsync(); } }
-            using var repaired = System.Diagnostics.Process.Start(Start(recoveryExe, true))!;
-            await repaired.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60));
-            Require(repaired.ExitCode == 0, "Actual crash recovery failed: " + await repaired.StandardError.ReadToEndAsync());
-            var result = await new UpdateStartupRecovery(testState, testInstall, vaultRoot).ReconcileAsync();
-            Require(result.CanContinue && result.ReplacementInstalled == (phase == "AfterInstallMove"), "Recovered topology rejected");
-            Require(original.SequenceEqual(ReadVaultInventory(phase == "AfterInstallMove" ? testBackup : testInstall.Root)), "Original bytes lost after actual kill");
-        }
-        Require(File.ReadAllText(sentinelPath) == "protected", "Actual crash or competing helper touched Vault");
-        Console.WriteLine("ACTUAL_UPDATER_RECOVERY " + phase + "=PASS");
+        var dest = Path.Combine(testPayload, Path.GetRelativePath(payload, path));
+        Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+        File.Copy(path, dest);
     }
+    var authority = new UpdateHandoff(testOp, testPayload, testInstall.Root, manifest,
+        vaultRoot, DateTimeOffset.UtcNow.AddMinutes(5));
+    var bytes = JsonSerializer.SerializeToUtf8Bytes(authority, new JsonSerializerOptions { PropertyNamingPolicy=JsonNamingPolicy.CamelCase });
+    var pathToHandoff = Path.Combine(tools, "handoff.json");
+    await File.WriteAllBytesAsync(pathToHandoff, bytes);
+    var store = new UpdateStateStore(testState);
+    await store.PublishHandoffPendingAsync(testOp, handoffSha256: Hash(bytes), manifestAuthoritySha256: manifest.ComputeAuthoritySha256());
+    var original = ReadVaultInventory(testInstall.Root);
+    System.Diagnostics.ProcessStartInfo Start(string crashPhase)
+    {
+        var info = new System.Diagnostics.ProcessStartInfo("dotnet") { UseShellExecute=false,
+            RedirectStandardOutput=true, RedirectStandardError=true, CreateNoWindow=true, WorkingDirectory=tools };
+        foreach (var arg in new[] { typeof(Recorder).Assembly.Location, "--replacement-child",
+            pathToHandoff, Hash(bytes), manifest.ComputeAuthoritySha256(), crashPhase })
+            info.ArgumentList.Add(arg);
+        return info;
+    }
+
+    if (phase == "Concurrent")
+    {
+        using var one = System.Diagnostics.Process.Start(Start("None"))!;
+        using var two = System.Diagnostics.Process.Start(Start("None"))!;
+        await Task.WhenAll(one.WaitForExitAsync(), two.WaitForExitAsync()).WaitAsync(TimeSpan.FromSeconds(60));
+        Require((one.ExitCode == 0) != (two.ExitCode == 0), "Concurrent helpers did not elect exactly one replacement");
+        Require(original.SequenceEqual(ReadVaultInventory(testBackup)), "Concurrent helper mutated original backup");
+    }
+    else if (phase is "InvalidInstalledTarget" or "InvalidInstalledTargetJournalLocked")
+    {
+        FileStream? journalLock = null;
+        ReplacementResult result;
+        try
+        {
+            result = await ReplacementEngine.ExecuteAsync(pathToHandoff, Hash(bytes), manifest.ComputeAuthoritySha256(),
+                null, false, progress: value =>
+                {
+                    if (value.Phase == ReplacementPhase.VerifyingInstallation)
+                    {
+                        File.WriteAllText(Path.Combine(testInstall.Root, "naut.exe"), "damaged target");
+                        if (phase == "InvalidInstalledTargetJournalLocked")
+                            journalLock = File.Open(Path.Combine(tools, "recovery-plan.json"), FileMode.Open, FileAccess.Read, FileShare.Read);
+                    }
+                });
+        }
+        finally { journalLock?.Dispose(); }
+        if (phase == "InvalidInstalledTargetJournalLocked")
+            Require(journalLock is not null && result.Error!.Contains("journal write failed"), "Journal-write fault was not exercised.");
+        Require(!result.Success && original.SequenceEqual(ReadVaultInventory(testInstall.Root))
+            && !Directory.Exists(testBackup), "Invalid installed target did not restore original.");
+        var reconciled = await new UpdateStartupRecovery(testState, testInstall, vaultRoot).ReconcileAsync();
+        Require(reconciled.CanContinue && !reconciled.ReplacementInstalled && reconciled.OperationId == testOp,
+            "Immediate rollback failed startup reconciliation.");
+        Require((await store.LoadAsync())?.Cutoff == UpdateStartupCutoff.AbortedNoMutation, "Immediate rollback state was not terminal.");
+    }
+    else
+    {
+        var crashPhase = phase is "InvalidExternalTarget" or "ForeignInstalledTarget" or "PostCutoffInvalidTarget" or "RestoredWithStaleJournal"
+            ? "VerifyingInstallation" : phase;
+        using var child = System.Diagnostics.Process.Start(Start(crashPhase))!;
+        try
+        {
+            var line = await child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30));
+            Require(line == "CRASH_POINT " + crashPhase, "Updater did not reach " + crashPhase + ": " + line);
+            child.Kill(); await child.WaitForExitAsync();
+            Console.WriteLine($"ACTUAL_UPDATER_KILL {phase} exit={child.ExitCode}");
+        }
+        finally { if (!child.HasExited) { child.Kill(); await child.WaitForExitAsync(); } }
+
+        if (phase is "ForeignInstalledTarget" or "PostCutoffInvalidTarget")
+        {
+            if (phase == "ForeignInstalledTarget")
+            {
+                UpdatePathGuard.MoveSibling(testInstall.Root, testInstall.Root + ".displaced");
+                Directory.CreateDirectory(testInstall.Root);
+                File.WriteAllText(Path.Combine(testInstall.Root, "foreign.marker"), "unrelated");
+            }
+            else
+            {
+                await store.PublishCatalogWriteStartedAsync(testOp, testBackup);
+                File.WriteAllText(Path.Combine(testInstall.Root, "naut.exe"), "damaged target");
+            }
+            var beforeRefusal = ReadVaultInventory(testInstall.Root);
+            var refused = await ReplacementEngine.RecoverAsync(tools, false);
+            Require(!refused.Success && beforeRefusal.SequenceEqual(ReadVaultInventory(testInstall.Root))
+                && original.SequenceEqual(ReadVaultInventory(testBackup)), "Recovery moved an unproven or post-cutoff target.");
+            Require(File.ReadAllText(sentinelPath) == "protected", "Refused recovery touched Vault.");
+            Console.WriteLine("ACTUAL_UPDATER_RECOVERY " + phase + "=PASS");
+            continue;
+        }
+        if (phase == "InvalidExternalTarget")
+        {
+            File.WriteAllText(Path.Combine(testInstall.Root, "naut.exe"), "damaged target");
+            var blocked = await new UpdateStartupRecovery(testState, testInstall, vaultRoot).ReconcileAsync();
+            Require(!blocked.CanContinue, "Invalid target was allowed to access catalog.");
+            var repaired = await ReplacementEngine.RecoverAsync(tools, false);
+            Require(repaired.Success, "External rollback refused proven invalid target: " + repaired.Error);
+        }
+        if (phase == "RestoredWithStaleJournal")
+        {
+            var stage = testInstall.Root + ".staged." + testOp.ToString("N");
+            UpdatePathGuard.MoveSibling(testInstall.Root, stage);
+            UpdatePathGuard.MoveSibling(testBackup, testInstall.Root);
+            // Simulate a crash immediately after the old tree is restored, before journal/state publication.
+        }
+        var result = await new UpdateStartupRecovery(testState, testInstall, vaultRoot).ReconcileAsync();
+        var installedTarget = phase == "VerifyingInstallation";
+        Require(result.CanContinue && result.ReplacementInstalled == installedTarget, "Recovered topology rejected: " + phase + " " + result.SafeError);
+        Require(original.SequenceEqual(ReadVaultInventory(installedTarget ? testBackup : testInstall.Root)), "Original bytes lost after actual kill");
+    }
+    Require(File.ReadAllText(sentinelPath) == "protected", "Crash or competing helper touched Vault");
+    Console.WriteLine("ACTUAL_UPDATER_RECOVERY " + phase + "=PASS");
 }
 Console.WriteLine("UPDATE_EXTERNAL_HELPER_MISSING_ROOT_ROLLBACK_FORWARD=PASS");
 Console.WriteLine("UPDATE_RECOVERY_REQUIRED_ORIGIN_AND_VERIFIED_REPAIR=PASS");

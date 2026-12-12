@@ -12,7 +12,9 @@ public sealed record UpdateRecoveryPlan(
     string PayloadRoot,
     string ManifestAuthoritySha256,
     string Step,
-    DateTimeOffset UpdatedAtUtc)
+    DateTimeOffset UpdatedAtUtc,
+    string? FailureDetail = null,
+    string? ReplacementDirectoryIdentity = null)
 {
     private static readonly HashSet<string> ExactSteps = new(StringComparer.Ordinal)
     {

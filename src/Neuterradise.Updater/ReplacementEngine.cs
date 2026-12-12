@@ -19,8 +19,17 @@ public sealed class ReplacementEngine
         int? parentPid,
         bool launchApp,
         CancellationToken cancellationToken = default,
-        bool recover = false)
+        bool recover = false,
+        Action<ReplacementProgress>? progress = null)
     {
+        var currentPhase = ReplacementPhase.ValidatingHandoff;
+        void Report(ReplacementPhase phase, int completedFiles = 0, int totalFiles = 0)
+        {
+            currentPhase = phase;
+            try { progress?.Invoke(new ReplacementProgress(phase, completedFiles, totalFiles)); }
+            catch (Exception) { /* Presentation cannot interrupt replacement authority. */ }
+        }
+        Report(currentPhase);
         string normalizedHandoffPath;
         string operationDir;
         try
@@ -113,11 +122,6 @@ public sealed class ReplacementEngine
             return ReplacementResult.Failed($"Handoff runtime path authority is invalid: {ex.Message}");
         }
 
-        if (!recover && !Directory.Exists(installRoot))
-            return ReplacementResult.Failed($"Destination InstallRoot does not exist: {installRoot}");
-        if (!recover && !Directory.Exists(payloadPath))
-            return ReplacementResult.Failed($"Expected extracted payload directory does not exist: {payloadPath}");
-
         var parentDir = Path.GetDirectoryName(installRoot);
         var dirName = Path.GetFileName(installRoot);
         if (string.IsNullOrEmpty(parentDir) || string.IsNullOrWhiteSpace(dirName))
@@ -130,19 +134,44 @@ public sealed class ReplacementEngine
         if (Overlaps(stagingRoot, vaultRoot) || Overlaps(backupRoot, vaultRoot))
             return ReplacementResult.Failed("Replacement sibling paths overlap VaultRoot.");
 
+        var parentExited = false;
+        string? deferredFailure = null;
         if (parentPid.HasValue && parentPid.Value > 0)
         {
+            Report(ReplacementPhase.WaitingForParent);
             var remainingParentWait = handoff.ShutdownDeadlineUtc.Value - DateTimeOffset.UtcNow;
             var exited = remainingParentWait > TimeSpan.Zero
                 && await WaitForProcessExitAsync(
                     parentPid.Value,
                     remainingParentWait,
                     cancellationToken);
+            parentExited = exited;
             if (!exited)
+                deferredFailure = "Parent process did not exit before the shared shutdown deadline. Replacement deferred.";
+        }
+
+        string FailureDetail(string error) => $"{currentPhase}: {error}";
+        void RecordUnclaimedFailure(string detail)
+        {
+            // No state or journal writes without the lease. Only a still-approved,
+            // physically disjoint AppState operation may receive diagnostic evidence.
+            try
             {
-                return ReplacementResult.Failed(
-                    $"Parent process (PID {parentPid.Value}) did not exit before the shared update shutdown deadline. Replacement was deferred without mutating InstallRoot.");
+                UpdatePathGuard.RequireDisjoint(installRoot, appStateRoot, vaultRoot);
+                using var pins = UpdatePathGuard.PinDirectory(operationDir);
+                var statePath = Path.Combine(appStateRoot, "updates", "update-state.json");
+                UpdatePathGuard.Resolve(statePath);
+                using var persisted = JsonDocument.Parse(File.ReadAllBytes(statePath));
+                var value = persisted.RootElement;
+                if (value.GetProperty("OperationId").GetGuid() == handoff.OperationId
+                    && value.GetProperty("Cutoff").GetInt32() is 1 or 2 or 3
+                    && value.GetProperty("HandoffSha256").GetString() == expectedHandoffSha256
+                    && value.GetProperty("ManifestAuthoritySha256").GetString() == expectedManifestSha256)
+                    UpdateFailureDiagnostic.TryWrite(operationDir, handoff.OperationId, expectedHandoffSha256,
+                        expectedManifestSha256, FailureDetail(detail));
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException
+                or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException) { }
         }
 
         try
@@ -151,16 +180,98 @@ public sealed class ReplacementEngine
             UpdatePathGuard.Resolve(payloadPath);
             UpdatePathGuard.Resolve(normalizedHandoffPath);
         }
-        catch (IOException exception)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            return ReplacementResult.Failed(exception.Message);
+            RecordUnclaimedFailure(exception.Message);
+            return ReplacementResult.Failed(FailureDetail(exception.Message));
         }
-        await using var updateLease = await UpdateOperationLease.AcquireAsync(appStateRoot, cancellationToken);
+
+        UpdateOperationLease lease;
+        try { lease = await UpdateOperationLease.AcquireAsync(appStateRoot, cancellationToken); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            RecordUnclaimedFailure($"Operation lease could not be acquired: {ex.Message}");
+            return ReplacementResult.Failed(FailureDetail($"Operation lease could not be acquired: {ex.Message}"));
+        }
+        await using var updateLease = lease;
+        IDisposable operationPins;
+        try { operationPins = UpdatePathGuard.PinDirectory(operationDir); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            RecordUnclaimedFailure($"Operation directory could not be pinned: {ex.Message}");
+            return ReplacementResult.Failed(FailureDetail(ex.Message));
+        }
+        using var pinnedOperation = operationPins;
         var installMovedToBackup = false;
+        var claimed = false;
+        var restoredOriginal = false;
+        string? replacementDirectoryIdentity = null;
         if (recover)
-            return await RecoverBoundOperationAsync(operationDir, handoff, expectedHandoffSha256,
-                expectedManifestSha256, installRoot, stagingRoot, backupRoot, payloadPath, appStateRoot,
-                launchApp, cancellationToken);
+        {
+            try
+            {
+                var result = await RecoverBoundOperationAsync(operationDir, handoff, expectedHandoffSha256,
+                    expectedManifestSha256, installRoot, stagingRoot, backupRoot, payloadPath, appStateRoot,
+                    launchApp, cancellationToken);
+                if (!result.Success) RecordUnclaimedFailure("External recovery: " + result.Error);
+                return result;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                RecordUnclaimedFailure("External recovery: " + ex.Message);
+                return ReplacementResult.Failed("External recovery: " + ex.Message);
+            }
+        }
+
+        async Task<ReplacementResult> FailAsync(string error, string step = "ReplacementFailed")
+        {
+            var detail = FailureDetail(error);
+            if (claimed)
+            {
+                try
+                {
+                    await PersistRecoveryStepAsync(recoveryPlanPath, handoff.OperationId, installRoot, stagingRoot,
+                        backupRoot, payloadPath, expectedManifestSha256, step, CancellationToken.None, detail, replacementDirectoryIdentity);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    detail += $" | Recovery journal write failed: {ex.Message}";
+                    RecordUnclaimedFailure(detail);
+                    if (installMovedToBackup && !restoredOriginal)
+                        return ReplacementResult.Failed(detail);
+                }
+            }
+            if (claimed && launchApp && parentExited && (!installMovedToBackup || restoredOriginal)
+                && Directory.Exists(installRoot) && !Path.Exists(backupRoot))
+            {
+                try
+                {
+                    UpdatePathGuard.RequireDisjoint(installRoot, appStateRoot, vaultRoot, stagingRoot, backupRoot);
+                    if (Path.Exists(Path.Combine(operationDir, "backup.identity"))
+                        && !UpdateBackupIdentity.Matches(operationDir, installRoot, expectedHandoffSha256, CancellationToken.None))
+                        throw new IOException("Original installation identity is not verified for restart.");
+                    LaunchVerifiedTree(installRoot, allowLegacy: true);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                    or InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    detail += $" | Original launcher restart failed: {ex.Message}";
+                    try
+                    {
+                        if (restoredOriginal)
+                            await PublishVerifiedAbortAsync(appStateRoot, handoff.OperationId, expectedHandoffSha256,
+                                expectedManifestSha256, detail);
+                        await PersistRecoveryStepAsync(recoveryPlanPath, handoff.OperationId, installRoot, stagingRoot,
+                            backupRoot, payloadPath, expectedManifestSha256, step, CancellationToken.None, detail, replacementDirectoryIdentity);
+                    }
+                    catch (Exception writeEx) when (writeEx is IOException or UnauthorizedAccessException)
+                    {
+                        RecordUnclaimedFailure(detail);
+                    }
+                }
+            }
+            return ReplacementResult.Failed(detail);
+        }
 
         try
         {
@@ -199,21 +310,46 @@ public sealed class ReplacementEngine
             {
                 using var claim = new FileStream(Path.Combine(operationDir, "replacement.claim"),
                     FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough);
+                claimed = true;
                 claim.Write(handoff.OperationId.ToByteArray());
                 claim.Flush(flushToDisk: true);
             }
-            catch (IOException)
+            catch (IOException ex)
             {
+                if (claimed) return await FailAsync($"Replacement claim could not be persisted: {ex.Message}");
+                if (!Path.Exists(Path.Combine(operationDir, "replacement.claim")))
+                    RecordUnclaimedFailure($"Replacement claim could not be created: {ex.Message}");
                 return ReplacementResult.Failed("Replacement operation has already been claimed or its claim cannot be persisted.");
             }
 
-            UpdatePathGuard.CopyNewTree(payloadPath, stagingRoot, cancellationToken);
+            if (deferredFailure is not null)
+                return await FailAsync(deferredFailure, "AbortedParentStillRunning");
+            if (!Directory.Exists(installRoot))
+                return await FailAsync("Destination InstallRoot does not exist.");
+            if (!Directory.Exists(payloadPath))
+                return await FailAsync("Expected extracted payload directory does not exist.");
+
+            var copied = 0;
+            var totalFiles = handoff.Manifest.Files.Count + 1; // Includes the control manifest.
+            var lastReport = Stopwatch.GetTimestamp();
+            Report(ReplacementPhase.Copying, 0, totalFiles);
+            UpdatePathGuard.CopyNewTree(payloadPath, stagingRoot, cancellationToken, () =>
+            {
+                copied++;
+                if (copied == totalFiles || Stopwatch.GetElapsedTime(lastReport) >= TimeSpan.FromMilliseconds(250))
+                {
+                    Report(ReplacementPhase.Copying, copied, totalFiles);
+                    lastReport = Stopwatch.GetTimestamp();
+                }
+            });
+            Report(ReplacementPhase.VerifyingStaging);
             var stagedValidationError = ValidateStagedPayload(stagingRoot, handoff.Manifest);
             if (stagedValidationError is not null)
             {
-                return ReplacementResult.Failed(stagedValidationError);
+                return await FailAsync(stagedValidationError);
             }
 
+            replacementDirectoryIdentity = UpdatePathGuard.GetDirectoryIdentity(stagingRoot);
             await PersistRecoveryStepAsync(
                 recoveryPlanPath,
                 handoff.OperationId,
@@ -223,21 +359,24 @@ public sealed class ReplacementEngine
                 payloadPath,
                 expectedManifestSha256,
                 "StagingPrepared",
-                cancellationToken);
+                cancellationToken, replacementDirectoryIdentity: replacementDirectoryIdentity);
 
             if (Path.Exists(backupRoot))
-                return ReplacementResult.Failed("Original replacement backup must not be overwritten.");
+                return await FailAsync("Original replacement backup must not be overwritten.", "StagingPrepared");
 
             stagedValidationError = ValidateStagedPayload(stagingRoot, handoff.Manifest);
             if (stagedValidationError is not null)
             {
-                return ReplacementResult.Failed(stagedValidationError);
+                return await FailAsync(stagedValidationError);
             }
 
             UpdatePathGuard.RequireDisjoint(installRoot, appStateRoot, vaultRoot, stagingRoot, backupRoot);
+            Report(ReplacementPhase.RecordingBackup);
             UpdateBackupIdentity.RecordBeforeMove(operationDir, installRoot, expectedHandoffSha256, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             UpdatePathGuard.MoveSibling(installRoot, backupRoot);
             installMovedToBackup = true;
+            Report(ReplacementPhase.VerifyingBackup);
             if (!UpdateBackupIdentity.Matches(operationDir, backupRoot, expectedHandoffSha256, CancellationToken.None))
                 throw new IOException("Moved backup identity does not match the approved original.");
             await PersistRecoveryStepAsync(
@@ -249,11 +388,15 @@ public sealed class ReplacementEngine
                 payloadPath,
                 expectedManifestSha256,
                 "InstallMovedToBackup",
-                CancellationToken.None);
+                CancellationToken.None, replacementDirectoryIdentity: replacementDirectoryIdentity);
 
+            var replacementMoved = false;
             try
             {
-                UpdatePathGuard.MoveSibling(stagingRoot, installRoot);
+                Report(ReplacementPhase.Installing);
+                UpdatePathGuard.MoveSibling(stagingRoot, installRoot, replacementDirectoryIdentity);
+                replacementMoved = true;
+                Report(ReplacementPhase.VerifyingInstallation);
                 if (ValidateStagedPayload(installRoot, handoff.Manifest) is { } installedError)
                     throw new IOException(installedError);
                 await PersistRecoveryStepAsync(
@@ -265,79 +408,57 @@ public sealed class ReplacementEngine
                     payloadPath,
                     expectedManifestSha256,
                     "ReplacementCompleted",
-                    CancellationToken.None);
+                    CancellationToken.None, replacementDirectoryIdentity: replacementDirectoryIdentity);
             }
             catch (Exception moveEx) when (moveEx is IOException or UnauthorizedAccessException)
             {
+                var failure = $"{moveEx.GetType().Name} (0x{moveEx.HResult:X8}): {moveEx.Message}";
                 try
                 {
-                    if (Directory.Exists(backupRoot) && !Directory.Exists(installRoot) &&
-                        UpdateBackupIdentity.Matches(operationDir, backupRoot, expectedHandoffSha256, CancellationToken.None))
-                    {
-                        UpdatePathGuard.MoveSibling(backupRoot, installRoot);
-                        await PersistRecoveryStepAsync(
-                            recoveryPlanPath,
-                            handoff.OperationId,
-                            installRoot,
-                            stagingRoot,
-                            backupRoot,
-                            payloadPath,
-                            expectedManifestSha256,
-                            "RestoredFromBackup",
-                            CancellationToken.None);
-                    }
+                    UpdatePathGuard.RequireDisjoint(installRoot, appStateRoot, vaultRoot, stagingRoot, backupRoot);
+                    UpdateBackupIdentity.RestoreVerified(operationDir, installRoot, stagingRoot, backupRoot,
+                        expectedHandoffSha256, replacementMoved ? replacementDirectoryIdentity : null);
+                    restoredOriginal = true;
+                    await PublishVerifiedAbortAsync(appStateRoot, handoff.OperationId, expectedHandoffSha256,
+                        expectedManifestSha256, FailureDetail(failure));
                 }
                 catch (Exception restoreEx) when (restoreEx is IOException or UnauthorizedAccessException)
                 {
-                    await PersistRecoveryStepAsync(
-                        recoveryPlanPath,
-                        handoff.OperationId,
-                        installRoot,
-                        stagingRoot,
-                        backupRoot,
-                        payloadPath,
-                        expectedManifestSha256,
-                        "RestoreFailed",
-                        CancellationToken.None);
-                    return ReplacementResult.Failed($"Replacement failed and restoration also failed: {moveEx.Message} | Restore error: {restoreEx.Message}");
+                    return await FailAsync($"{failure} | Restore error: {restoreEx.Message}", "RestoreFailed");
                 }
-
-                return ReplacementResult.Failed($"Replacement failed and was restored from backup: {moveEx.Message}");
+                return await FailAsync(failure, "RestoredFromBackup");
             }
 
             if (launchApp)
             {
+                Report(ReplacementPhase.Restarting);
                 var appExe = Path.Combine(installRoot, ReleaseLayout.LauncherName(ReleaseLayout.IsLegacyPayload(handoff.Manifest.Files.Select(file => file.RelativePath))));
-                if (File.Exists(appExe))
+                try
                 {
-                    var startInfo = new ProcessStartInfo(appExe)
-                    {
-                        WorkingDirectory = installRoot,
-                        UseShellExecute = true
-                    };
-                    Process.Start(startInfo);
+                    LaunchTree(appExe, installRoot);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                    or InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    // Replacement is already verified; launch failure is diagnostic, not a rollback instruction.
+                    return await FailAsync($"{ex.GetType().Name} (0x{ex.HResult:X8}): {ex.Message}", "ReplacementCompleted");
                 }
             }
 
+            Report(ReplacementPhase.Completed);
             return ReplacementResult.Succeeded();
         }
         catch (OperationCanceledException)
         {
+            if (claimed && !installMovedToBackup)
+                await FailAsync("Replacement canceled before InstallRoot was moved.");
             throw;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            await PersistRecoveryStepAsync(
-                recoveryPlanPath,
-                handoff.OperationId,
-                installRoot,
-                stagingRoot,
-                backupRoot,
-                payloadPath,
-                expectedManifestSha256,
-                "ReplacementFailed",
-                installMovedToBackup ? CancellationToken.None : cancellationToken);
-            return ReplacementResult.Failed(ex.Message);
+            var nativeError = ex.InnerException is System.ComponentModel.Win32Exception win32
+                ? $" (Win32 {win32.NativeErrorCode})" : "";
+            return await FailAsync($"{ex.GetType().Name} (0x{ex.HResult:X8}){nativeError}: {ex.Message}");
         }
     }
 
@@ -383,6 +504,30 @@ public sealed class ReplacementEngine
             return ReplacementResult.Failed("Update cutoff does not permit external recovery.");
         UpdatePathGuard.RequireDisjoint(installRoot, appStateRoot, handoff.VaultRoot!, stagingRoot, backupRoot);
         var planPath = Path.Combine(operationDir, "recovery-plan.json");
+        string? previousFailure = UpdateFailureDiagnostic.TryRead(operationDir, handoff.OperationId,
+            handoffSha256, manifestSha256);
+        string? replacementDirectoryIdentity = null;
+        // Journal details are not recovery authority. The persisted approval and verified
+        // original backup remain mandatory, and any rename checks the directory handle.
+        try
+        {
+            UpdatePathGuard.Resolve(planPath);
+            if (File.Exists(planPath) && new FileInfo(planPath).Length <= 64 * 1024)
+            {
+                using var prior = JsonDocument.Parse(await File.ReadAllBytesAsync(planPath, cancellationToken));
+                var record = prior.RootElement;
+                if (record.TryGetProperty("operationId", out var priorOp) && priorOp.TryGetGuid(out var id)
+                    && id == handoff.OperationId && record.TryGetProperty("manifestAuthoritySha256", out var priorManifest)
+                    && priorManifest.GetString() == manifestSha256)
+                {
+                    if (record.TryGetProperty("failureDetail", out var detail) && detail.ValueKind == JsonValueKind.String)
+                        previousFailure = BoundDetail(detail.GetString()) ?? previousFailure;
+                    if (record.TryGetProperty("replacementDirectoryIdentity", out var identity) && identity.ValueKind == JsonValueKind.String)
+                        replacementDirectoryIdentity = identity.GetString();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException) { }
         string step;
         if (Directory.Exists(backupRoot) &&
             UpdateBackupIdentity.Matches(operationDir, backupRoot, handoffSha256, cancellationToken))
@@ -391,7 +536,7 @@ public sealed class ReplacementEngine
             {
                 if (cutoff == 1)
                 {
-                    UpdatePathGuard.MoveSibling(backupRoot, installRoot);
+                    UpdateBackupIdentity.RestoreVerified(operationDir, installRoot, stagingRoot, backupRoot, handoffSha256);
                     step = "RestoredFromBackup";
                 }
                 else
@@ -413,6 +558,12 @@ public sealed class ReplacementEngine
             }
             else if (ValidateStagedPayload(installRoot, handoff.Manifest) is null)
                 step = "ReplacementCompleted";
+            else if (cutoff == 1 && replacementDirectoryIdentity is not null && !Path.Exists(stagingRoot))
+            {
+                UpdateBackupIdentity.RestoreVerified(operationDir, installRoot, stagingRoot, backupRoot,
+                    handoffSha256, replacementDirectoryIdentity);
+                step = "RestoredFromBackup";
+            }
             else
                 return ReplacementResult.Failed("Installed tree is ambiguous; recovery evidence retained.");
         }
@@ -428,29 +579,33 @@ public sealed class ReplacementEngine
         if (!restored && ValidateStagedPayload(installRoot, handoff.Manifest) is not null)
             return ReplacementResult.Failed("Recovered target identity does not match the approved replacement.");
         var journalStep = blockedRecovery && !restored ? "ExternalReplacementCompleted" : step;
-        await PersistRecoveryStepAsync(planPath, handoff.OperationId, installRoot, stagingRoot,
-            backupRoot, payloadPath, manifestSha256, journalStep, CancellationToken.None);
+        var reason = "Externally restored verified pre-replacement install."
+            + (previousFailure is null ? "" : " " + previousFailure);
         if (restored)
+            await PublishVerifiedAbortAsync(appStateRoot, handoff.OperationId, handoffSha256, manifestSha256, reason);
+        try
         {
-            // A restored executable may predate RecoveryOrigin. Publish the established
-            // AbortedNoMutation state under the operation lease after verifying the original.
-            await UpdatePathGuard.WriteAtomicAsync(statePath, JsonSerializer.SerializeToUtf8Bytes(new
-            {
-                OperationId = handoff.OperationId, Cutoff = 5, BackupPath = (string?)null,
-                UpdatedAtUtc = DateTimeOffset.UtcNow,
-                AbortReason = "Externally restored verified pre-replacement install.",
-                HandoffSha256 = handoffSha256, ManifestAuthoritySha256 = manifestSha256
-            }), CancellationToken.None).ConfigureAwait(false);
+            await PersistRecoveryStepAsync(planPath, handoff.OperationId, installRoot, stagingRoot, backupRoot,
+                payloadPath, manifestSha256, journalStep, CancellationToken.None, previousFailure, replacementDirectoryIdentity);
+        }
+        catch (Exception ex) when (restored && (ex is IOException or UnauthorizedAccessException))
+        {
+            // Verified abort is already durable and compatible with older installed clients.
         }
         if (launchApp)
         {
-            var launcher = Path.Combine(installRoot, ReleaseLayout.LauncherExecutableName);
-            if (!File.Exists(launcher) && step == "RestoredFromBackup")
-                launcher = Path.Combine(installRoot, ReleaseLayout.LegacyExecutableName);
-            UpdatePathGuard.Resolve(launcher);
-            if (!File.Exists(launcher))
-                return ReplacementResult.Failed("Verified recovery tree has no runnable launcher.");
-            Process.Start(new ProcessStartInfo(launcher) { WorkingDirectory = installRoot, UseShellExecute = true });
+            try { LaunchVerifiedTree(installRoot, allowLegacy: restored); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                var detail = $"Recovery restart failed: {ex.Message}";
+                if (restored)
+                    await PublishVerifiedAbortAsync(appStateRoot, handoff.OperationId, handoffSha256, manifestSha256, detail + " | " + reason);
+                else
+                    await PersistRecoveryStepAsync(planPath, handoff.OperationId, installRoot, stagingRoot, backupRoot,
+                        payloadPath, manifestSha256, journalStep, CancellationToken.None, detail + " | " + previousFailure, replacementDirectoryIdentity);
+                return ReplacementResult.Failed(detail);
+            }
         }
         return ReplacementResult.Succeeded();
     }
@@ -737,6 +892,40 @@ public sealed class ReplacementEngine
         }
     }
 
+    private static string? BoundDetail(string? value) =>
+        value is { Length: > 1024 } ? value[..1024] : value;
+
+    private static Task PublishVerifiedAbortAsync(string appStateRoot, Guid operationId, string handoffSha256,
+        string manifestSha256, string reason) =>
+        UpdatePathGuard.WriteAtomicAsync(Path.Combine(appStateRoot, "updates", "update-state.json"),
+            JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                OperationId = operationId, Cutoff = 5, BackupPath = (string?)null,
+                UpdatedAtUtc = DateTimeOffset.UtcNow, AbortReason = BoundDetail(reason),
+                HandoffSha256 = handoffSha256, ManifestAuthoritySha256 = manifestSha256
+            }), CancellationToken.None);
+
+    private static void LaunchVerifiedTree(string installRoot, bool allowLegacy)
+    {
+        var launcher = Path.Combine(installRoot, ReleaseLayout.LauncherExecutableName);
+        if (!File.Exists(launcher) && allowLegacy)
+            launcher = Path.Combine(installRoot, ReleaseLayout.LegacyExecutableName);
+        LaunchTree(launcher, installRoot);
+    }
+
+    private static void LaunchTree(string launcher, string installRoot)
+    {
+        UpdatePathGuard.Resolve(launcher);
+        if (!File.Exists(launcher))
+            throw new IOException("Installation launcher is unavailable.");
+        using var launched = Process.Start(new ProcessStartInfo(launcher)
+        {
+            WorkingDirectory = installRoot, UseShellExecute = false, CreateNoWindow = true
+        });
+        if (launched is null)
+            throw new IOException("Installation launcher did not start.");
+    }
+
     private static async Task PersistRecoveryStepAsync(
         string planPath,
         Guid operationId,
@@ -746,7 +935,9 @@ public sealed class ReplacementEngine
         string payloadRoot,
         string manifestAuthoritySha256,
         string step,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? failureDetail = null,
+        string? replacementDirectoryIdentity = null)
     {
         var record = new
         {
@@ -757,7 +948,9 @@ public sealed class ReplacementEngine
             payloadRoot,
             manifestAuthoritySha256,
             step,
-            updatedAtUtc = DateTimeOffset.UtcNow
+            updatedAtUtc = DateTimeOffset.UtcNow,
+            failureDetail = BoundDetail(failureDetail),
+            replacementDirectoryIdentity
         };
         await UpdatePathGuard.WriteAtomicAsync(planPath, JsonSerializer.SerializeToUtf8Bytes(record, JsonOptions),
             cancellationToken).ConfigureAwait(false);
@@ -790,6 +983,14 @@ public sealed class ReplacementEngine
         WriteIndented = true
     };
 }
+
+public enum ReplacementPhase
+{
+    ValidatingHandoff, WaitingForParent, Copying, VerifyingStaging, RecordingBackup,
+    VerifyingBackup, Installing, VerifyingInstallation, Restarting, Completed
+}
+
+public sealed record ReplacementProgress(ReplacementPhase Phase, int CompletedFiles, int TotalFiles);
 
 public sealed record ReplacementResult(bool Success, string? Error)
 {

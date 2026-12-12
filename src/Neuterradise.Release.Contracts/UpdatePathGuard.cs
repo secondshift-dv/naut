@@ -29,7 +29,7 @@ public static class UpdatePathGuard
                     return Path.TrimEndingDirectorySeparator(Path.Combine(physical, Path.Combine(parts[i..])));
                 throw new IOException("Update path identity could not be opened.", new Win32Exception(error));
             }
-            if (!GetFileInformationByHandleEx(handle, 9, out var attributes, 8))
+            if (!GetFileInformationByHandleEx(handle, 9, out AttributeTag attributes, 8))
                 throw new IOException("Update path attributes could not be read.", new Win32Exception(Marshal.GetLastWin32Error()));
             if ((attributes.Attributes & 0x400) != 0)
                 throw new IOException("Update path contains a reparse component.");
@@ -53,7 +53,7 @@ public static class UpdatePathGuard
 
     /// <summary>Rename a non-reparse directory through its open handle. Ancestors are held
     /// without delete sharing, and an existing destination is never replaced.</summary>
-    public static void MoveSibling(string source, string destination)
+    public static void MoveSibling(string source, string destination, string? expectedDirectoryIdentity = null)
     {
         source = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source));
         destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
@@ -75,6 +75,8 @@ public static class UpdatePathGuard
                 handles.Add(OpenPinned(current, 0x80));
             }
             using var sourceHandle = OpenPinned(source, 0x10080);
+            if (expectedDirectoryIdentity is not null && ReadDirectoryIdentity(sourceHandle) != expectedDirectoryIdentity)
+                throw new IOException("Update rename source directory identity changed.");
             if (Path.Exists(destination))
                 throw new IOException("Update rename destination already exists.");
             RenameHandle(sourceHandle, destination, replace: false);
@@ -85,6 +87,39 @@ public static class UpdatePathGuard
                 handles[i].Dispose();
         }
     }
+
+    public static string? GetDirectoryIdentity(string path)
+    {
+        using var pins = PinDirectory(path);
+        using var handle = OpenPinned(Path.GetFullPath(path), 0x80);
+        return ReadDirectoryIdentity(handle);
+    }
+
+    private static string? ReadDirectoryIdentity(SafeFileHandle handle)
+    {
+        if (!GetFileInformationByHandleEx(handle, 18, out FileIdentity identity, 24))
+        {
+            var error = Marshal.GetLastWin32Error();
+            // A filesystem without stable file IDs may still support normal replacement.
+            // Without the optional witness, moving an invalid occupied target is refused.
+            if (error is 1 or 50 or 87) return null;
+            throw new IOException("Update directory identity is unavailable.", new Win32Exception(error));
+        }
+        return identity.Low == 0 && identity.High == 0 ? null : $"{identity.Volume:X16}{identity.Low:X16}{identity.High:X16}";
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileIdentity
+    {
+        public ulong Volume;
+        public ulong Low;
+        public ulong High;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int infoClass,
+        out FileIdentity identity, uint size);
 
     public static IDisposable PinDirectory(string path, bool create = false)
     {
@@ -127,7 +162,7 @@ public static class UpdatePathGuard
             handle.Dispose();
             throw new IOException("Update file could not be opened.", new Win32Exception(error));
         }
-        if (!GetFileInformationByHandleEx(handle, 9, out var attributes, 8)
+        if (!GetFileInformationByHandleEx(handle, 9, out AttributeTag attributes, 8)
             || (attributes.Attributes & 0x410) != 0)
         {
             handle.Dispose();
@@ -151,7 +186,7 @@ public static class UpdatePathGuard
     }
 
     /// <summary>Copy into a newly created tree without following or overwriting filesystem entries.</summary>
-    public static void CopyNewTree(string source, string destination, CancellationToken cancellationToken = default)
+    public static void CopyNewTree(string source, string destination, CancellationToken cancellationToken = default, Action? fileCopied = null)
     {
         RequireDisjoint(source, destination);
         using var sourcePins = PinDirectory(source);
@@ -181,6 +216,7 @@ public static class UpdatePathGuard
                         65536, FileOptions.WriteThrough);
                     input.CopyTo(output);
                     output.Flush(flushToDisk: true);
+                    fileCopied?.Invoke();
                 }
             }
         }
@@ -262,7 +298,7 @@ public static class UpdatePathGuard
             if (error is 2 or 3) return;
             throw new IOException("Update cleanup entry could not be opened.", new Win32Exception(error));
         }
-        if (!GetFileInformationByHandleEx(handle, 9, out var attributes, 8))
+        if (!GetFileInformationByHandleEx(handle, 9, out AttributeTag attributes, 8))
             throw new IOException("Update cleanup entry attributes could not be read.", new Win32Exception(Marshal.GetLastWin32Error()));
         var directory = (attributes.Attributes & 0x10) != 0;
         var reparse = (attributes.Attributes & 0x400) != 0;
@@ -280,6 +316,8 @@ public static class UpdatePathGuard
         finally { Marshal.FreeHGlobal(disposition); }
     }
 
+    internal static SafeFileHandle PinChildDirectory(string path) => OpenPinned(path, 0x80);
+
     private static SafeFileHandle OpenPinned(string path, uint access)
     {
         var handle = CreateFile(path, access | 1u, 3, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero);
@@ -289,7 +327,7 @@ public static class UpdatePathGuard
             handle.Dispose();
             throw new IOException("Update directory could not be pinned.", new Win32Exception(error));
         }
-        if (!GetFileInformationByHandleEx(handle, 9, out var attributes, 8)
+        if (!GetFileInformationByHandleEx(handle, 9, out AttributeTag attributes, 8)
             || (attributes.Attributes & 0x410) != 0x10)
         {
             handle.Dispose();

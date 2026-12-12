@@ -224,7 +224,7 @@ public static class SurfaceComposer
         }
     }
 
-    internal sealed class AdaptiveCanvas(double aspect, double fallbackWidth) : Panel
+    internal sealed class AdaptiveCanvas(double aspect, double fallbackWidth, bool stretchToViewport = false) : Panel
     {
         private readonly Dictionary<UIElement, ArtworkPlacement> _placements = [];
 
@@ -238,7 +238,7 @@ public static class SurfaceComposer
         {
             var width = double.IsFinite(available.Width) ? available.Width : fallbackWidth;
             width = Math.Clamp(width, 0, 4096);
-            var height = width / aspect;
+            var height = stretchToViewport && double.IsFinite(available.Height) ? Math.Max(0, available.Height) : width / aspect;
             if (double.IsFinite(available.Height))
                 height = Math.Min(height, Math.Max(0, available.Height));
             return new Size(width, Math.Min(height, 4096));

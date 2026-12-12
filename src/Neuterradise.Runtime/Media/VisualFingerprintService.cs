@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Neuterradise.App.SystemServices.Cache;
 using Neuterradise.App.SystemServices.Database;
 using Neuterradise.App.SystemServices.Database.Reads;
@@ -94,7 +96,7 @@ public sealed class VisualFingerprintService(CatalogDb catalog, ExternalToolReso
         {
             if (source.DurationMilliseconds is not > 0 || source.ResolveManagedPath(catalog.Paths) is not { } path) return null;
             if (source.ByteLength is not long length || !(await new ManagedFileVerifier().VerifyAsync(path, length, source.Sha256!, ct).ConfigureAwait(false)).IsMatch) return null;
-            result = await SampleVideoAsync(path, source.DurationMilliseconds.Value, ct).ConfigureAwait(false);
+            result = await SampleVideoAsync(path, ct).ConfigureAwait(false);
         }
         if (result is null) return null;
 
@@ -135,50 +137,132 @@ public sealed class VisualFingerprintService(CatalogDb catalog, ExternalToolReso
             JobState.Pending, JobPriorityPolicy.PriorityMaintenance, "Media", id, MaxAttempts: 2), ct).ConfigureAwait(false);
     }
 
-    private async Task<VisualFingerprint?> SampleVideoAsync(string path, long durationMs, CancellationToken ct)
+    private async Task<VisualFingerprint?> SampleVideoAsync(string path, CancellationToken ct)
     {
         var ffmpeg = _tools.TryResolveExecutablePath(ExternalToolResolver.FfmpegToolId);
         if (ffmpeg is null) return null;
-        var interval = durationMs / (1000d * VisualFingerprint.VideoSampleCount);
-        var scale = $"scale={VisualFingerprint.FrameWidth}:{VisualFingerprint.FrameHeight}";
-        List<string> Args(string? seek, string filter, int frames)
+        // All probes and decode attempts share a single wall-clock budget, including the packet scan.
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromMinutes(2));
+        var token = budget.Token;
+        try
         {
-            var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "2" };
-            if (seek is not null) args.AddRange(["-ss", seek]);
-            args.AddRange(["-i", path, "-an", "-sn", "-dn", "-filter_threads", "2", "-vf", filter,
-                "-frames:v", frames.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                "-fps_mode", "passthrough", "-pix_fmt", "gray", "-c:v", "rawvideo", "-threads", "1", "-f", "rawvideo", "pipe:1"]);
-            return args;
-        }
-        if (durationMs <= SeekThresholdMilliseconds)
-        {
-            var expression = FormattableString.Invariant($"select='gte(t,(selected_n+0.5)*{interval:0.########})',{scale}");
-            var raw = await _launcher.RunBinaryAsync(new ProcessRunRequest(ffmpeg,
-                Args(null, expression, VisualFingerprint.VideoSampleCount), Timeout: TimeSpan.FromSeconds(45)),
-                FrameBytes * VisualFingerprint.VideoSampleCount, ct).ConfigureAwait(false);
-            if (raw?.Length != FrameBytes * VisualFingerprint.VideoSampleCount)
+            var timeline = await ReadVideoTimelineAsync(path, token).ConfigureAwait(false);
+            if (timeline is not { } actual) return null;
+            var durationSeconds = actual.DurationSeconds;
+            var interval = durationSeconds / VisualFingerprint.VideoSampleCount;
+            var scale = $"scale={VisualFingerprint.FrameWidth}:{VisualFingerprint.FrameHeight}";
+            var sampleBytes = FrameBytes * VisualFingerprint.VideoSampleCount;
+
+            List<string> Args(string? seek, string filter, int frames)
             {
-                // Sparse/low-FPS clips may have fewer than eight decoded frames. Resample their
-                // actual timeline; do not extend a truncated source to match erroneous metadata.
-                var fps = FormattableString.Invariant($"fps={VisualFingerprint.VideoSampleCount * 1000}/{durationMs}:start_time=0:round=near,{scale}");
-                raw = await _launcher.RunBinaryAsync(new ProcessRunRequest(ffmpeg,
-                    Args(null, fps, VisualFingerprint.VideoSampleCount), Timeout: TimeSpan.FromSeconds(45)),
-                    FrameBytes * VisualFingerprint.VideoSampleCount, ct).ConfigureAwait(false);
+                var args = new List<string> { "-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "2", "-xerror" };
+                if (seek is not null) args.AddRange(["-ss", seek]);
+                args.AddRange(["-i", path, "-map", "0:V:0", "-an", "-sn", "-dn", "-filter_threads", "2", "-vf", filter,
+                    "-frames:v", frames.ToString(CultureInfo.InvariantCulture),
+                    "-fps_mode", "passthrough", "-pix_fmt", "gray", "-c:v", "rawvideo", "-threads", "1", "-f", "rawvideo", "pipe:1"]);
+                return args;
             }
-            return raw?.Length == FrameBytes * VisualFingerprint.VideoSampleCount
-                ? VisualFingerprint.FromVideoFrames(raw) : null;
+
+            if (durationSeconds <= SeekThresholdMilliseconds / 1000d)
+            {
+                var expression = FormattableString.Invariant($"setpts=PTS-STARTPTS,select='gte(t,(selected_n+0.5)*{interval:0.########})',{scale}");
+                var raw = await _launcher.RunBinaryAsync(new ProcessRunRequest(ffmpeg,
+                    Args(null, expression, VisualFingerprint.VideoSampleCount), Timeout: TimeSpan.FromSeconds(45)),
+                    sampleBytes, token).ConfigureAwait(false);
+                if (raw?.Length != sampleBytes)
+                {
+                    // Sparse clips can repeat decoded frames within their timeline, never pad beyond EOF.
+                    var fps = FormattableString.Invariant($"setpts=PTS-STARTPTS,fps={VisualFingerprint.VideoSampleCount}/{durationSeconds:0.########}:start_time=0:round=near,{scale}");
+                    raw = await _launcher.RunBinaryAsync(new ProcessRunRequest(ffmpeg,
+                        Args(null, fps, VisualFingerprint.VideoSampleCount), Timeout: TimeSpan.FromSeconds(45)),
+                        sampleBytes, token).ConfigureAwait(false);
+                }
+                return raw?.Length == sampleBytes ? VisualFingerprint.FromVideoFrames(raw) : null;
+            }
+
+            using var samples = new MemoryStream(sampleBytes);
+            for (var i = 0; i < VisualFingerprint.VideoSampleCount; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var timestamp = FormattableString.Invariant($"{Math.Max(0, actual.OffsetSeconds + (i + .5) * interval):0.########}");
+                var raw = await _launcher.RunBinaryAsync(new ProcessRunRequest(ffmpeg, Args(timestamp, scale, 1),
+                    Timeout: TimeSpan.FromSeconds(15)), FrameBytes, token).ConfigureAwait(false);
+                if (raw?.Length != FrameBytes) return null;
+                samples.Write(raw);
+            }
+            return VisualFingerprint.FromVideoFrames(samples.ToArray());
         }
-        using var samples = new MemoryStream(FrameBytes * VisualFingerprint.VideoSampleCount);
-        for (var i = 0; i < VisualFingerprint.VideoSampleCount; i++)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
         {
-            ct.ThrowIfCancellationRequested();
-            var timestamp = FormattableString.Invariant($"{(i + .5) * interval:0.########}");
-            var raw = await _launcher.RunBinaryAsync(new ProcessRunRequest(ffmpeg, Args(timestamp, scale, 1),
-                Timeout: TimeSpan.FromSeconds(15)), FrameBytes, ct).ConfigureAwait(false);
-            if (raw?.Length != FrameBytes) return null;
-            samples.Write(raw);
+            return null;
         }
-        return VisualFingerprint.FromVideoFrames(samples.ToArray());
+    }
+
+    private static bool TryReadSeconds(string? value, out double seconds) =>
+        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)
+        && double.IsFinite(seconds) && Math.Abs(seconds) < TimeSpan.MaxValue.TotalSeconds;
+
+    private async Task<(double DurationSeconds, double OffsetSeconds)?> ReadVideoTimelineAsync(string path, CancellationToken ct)
+    {
+        var ffprobe = _tools.TryResolveExecutablePath(ExternalToolResolver.FfprobeToolId);
+        if (ffprobe is null) return null;
+        var result = await _launcher.RunAsync(new ProcessRunRequest(ffprobe,
+            ["-v", "error", "-select_streams", "V:0", "-show_entries",
+                "stream=duration,start_time:format=start_time", "-of", "json", path],
+            Timeout: TimeSpan.FromSeconds(15), MaxCapturedCharacters: 16384), ct).ConfigureAwait(false);
+        if (result.TimedOut || result.ExitCode != 0) return null;
+
+        static double? ReadSeconds(JsonElement element, string key) =>
+            element.ValueKind == JsonValueKind.Object && element.TryGetProperty(key, out var value)
+            && TryReadSeconds(value.ToString(), out var seconds) ? seconds : null;
+
+        double? formatStart;
+        double? streamStart;
+        try
+        {
+            using var document = JsonDocument.Parse(result.StandardOutput);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("streams", out var streams)
+                || streams.ValueKind != JsonValueKind.Array || streams.GetArrayLength() != 1)
+                return null;
+            formatStart = root.TryGetProperty("format", out var format) ? ReadSeconds(format, "start_time") : null;
+            streamStart = ReadSeconds(streams[0], "start_time");
+            if (ReadSeconds(streams[0], "duration") is double duration && duration > 0 && streamStart.HasValue)
+                return (duration, streamStart.Value - (formatStart ?? streamStart.Value));
+        }
+        catch (JsonException) { return null; }
+
+        // Containers such as Matroska often omit stream duration. Derive the span from actual video
+        // packet presentation timestamps, streaming bounded output without decoding or retaining packets.
+        var first = double.PositiveInfinity;
+        var end = double.NegativeInfinity;
+        var packetResult = await _launcher.RunAsync(new ProcessRunRequest(ffprobe,
+            ["-v", "error", "-select_streams", "V:0", "-show_entries",
+                "packet=pts_time,duration_time", "-of", "compact=p=0:nk=0", path],
+            Timeout: TimeSpan.FromSeconds(30), MaxCapturedCharacters: 4096,
+            OutputLineReceived: line =>
+            {
+                double? pts = null;
+                double packetDuration = 0;
+                foreach (var field in line.Split('|'))
+                {
+                    if (field.StartsWith("pts_time=", StringComparison.Ordinal) && TryReadSeconds(field[9..], out var timestamp))
+                        pts = timestamp;
+                    else if (field.StartsWith("duration_time=", StringComparison.Ordinal)
+                        && TryReadSeconds(field[14..], out var span) && span > 0)
+                        packetDuration = span;
+                }
+                if (pts is double timestampValue)
+                {
+                    first = Math.Min(first, timestampValue);
+                    end = Math.Max(end, timestampValue + packetDuration);
+                }
+                return Task.CompletedTask;
+            }), ct).ConfigureAwait(false);
+        if (packetResult.TimedOut || packetResult.ExitCode != 0 || !double.IsFinite(first) || !double.IsFinite(end) || end <= first)
+            return null;
+        return (end - first, first - (formatStart ?? streamStart ?? first));
     }
 }
 

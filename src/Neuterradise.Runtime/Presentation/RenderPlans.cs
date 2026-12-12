@@ -201,6 +201,8 @@ public enum SpotlightGeometry { FullBleed, ArtworkLeft, IdentityLeft, ArtworkAbo
 public sealed record MarqueePlan(double Angle = 0, double Spacing = 0, double Inset = 0,
     bool ShowMetadata = true, string TextColor = "token:textInverse")
 {
+    public SceneButtonStyle? OpenButtonStyle { get; init; }
+
     public double FitScale(double width, double height)
     {
         if (!double.IsFinite(width) || !double.IsFinite(height)) return 1;
@@ -299,6 +301,8 @@ public sealed record GalleryLayoutPlan(
     }
 }
 
+public sealed record GalleryViewportMotionPlan(string AssetPath, ArtworkPlacement Placement, SceneMotionPlan Motion);
+
 public sealed record GalleryScenePlan(BackdropPlan? Background, BackdropPlan? Foreground,
     string? ItemOverlay, double ItemInset, string CardSizing,
     double CardRotation = 0, double CardSkew = 0, string OverlayPlacement = "front",
@@ -306,6 +310,8 @@ public sealed record GalleryScenePlan(BackdropPlan? Background, BackdropPlan? Fo
     double HeaderSpace = 0, string? ActionArtwork = null, string ActionText = "#FFFF68C8",
     string ActionHoverText = "#FFFFC5EA")
 {
+    public GalleryViewportMotionPlan? ViewportMotion { get; init; }
+
     public (double Width, double Height) FitCard(double width, double height, double aspect)
     {
         aspect = Math.Max(0.3, aspect);

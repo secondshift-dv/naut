@@ -79,7 +79,7 @@ Managed NORMAL Profiles can mirror these fields to readable UTF-8 files inside t
 
 ## How are updates delivered?
 
-Official builds use signed update metadata from the official `secondshift-dv/naut` GitHub Releases channel. Download releases only from the official repository.
+Official builds use signed update metadata from the official `secondshift-dv/naut` GitHub Releases channel. Download releases only from the official repository. From v0.0.50, the isolated helper reports application replacement progress while Naut is closed and retains failure details for diagnosis. A verified original installation may reopen after a safe failure. Do not remove installation backups or staging directories while recovery is required. Updates to v0.0.50 from older installations still use the installed helper.
 
 ## Navigator and Breadcrumb are hidden
 

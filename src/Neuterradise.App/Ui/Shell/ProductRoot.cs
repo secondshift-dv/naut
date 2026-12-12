@@ -416,6 +416,9 @@ public sealed partial class ProductRoot : Grid
         var stageAspect = (_current as HomeSurface)?.StageAspect;
         var overlay = plan?.UsesOverlay(route) == true && _customization is null
             && (route is not HomeRoute || stageAspect is > 0);
+        foreach (var item in _navButtons) item.Button.SetArtworkContrast(overlay && route is HomeRoute);
+        _vaultButton?.SetArtworkContrast(overlay && route is HomeRoute);
+        _customizeButton?.SetArtworkContrast(overlay && route is HomeRoute);
         _navigatorDock = plan?.Dock ?? "top";
         var hidden = safeRoute && _customization is null && (_focusMode || !ChromeVisible(_shellNavigation.Navigator, _navigatorEdge, _revealChrome));
         _navigationContainer.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;

@@ -1,7 +1,21 @@
 [CmdletBinding()]
-param([switch]$Offline, [string]$PackageRoot, [string]$BaselineZip, [string]$DistributionRoot, [switch]$RequireSignature)
+param([switch]$Offline, [string]$PackageRoot, [string]$BaselineZip, [string]$DistributionRoot, [switch]$RequireSignature,
+    [switch]$ReplacementBenchmark, [string]$BenchmarkInstallVolume)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if ($ReplacementBenchmark -and (!$DistributionRoot -or $BaselineZip -or $PackageRoot -or $RequireSignature)) {
+    throw 'ReplacementBenchmark requires DistributionRoot and excludes BaselineZip, PackageRoot and RequireSignature.'
+}
+if ($BenchmarkInstallVolume -and !$ReplacementBenchmark) {
+    throw 'BenchmarkInstallVolume requires ReplacementBenchmark.'
+}
+if ($BenchmarkInstallVolume) {
+    $BenchmarkInstallVolume = [IO.Path]::GetFullPath($BenchmarkInstallVolume)
+    if ($BenchmarkInstallVolume -ne [IO.Path]::GetPathRoot($BenchmarkInstallVolume) -or
+        !(Test-Path -LiteralPath $BenchmarkInstallVolume -PathType Container)) {
+        throw 'BenchmarkInstallVolume must identify an existing volume root.'
+    }
+}
 $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 foreach ($entryPoint in @('scripts/build.ps1','scripts/release.ps1','scripts/packaging/package-win-x64.ps1')) {
     $syntaxTokens = $null
@@ -34,7 +48,27 @@ if ($Offline) {
 }
 & dotnet @buildArguments
 if ($LASTEXITCODE -ne 0) { throw 'Updater probe compile failed.' }
-$arguments = @('run', '--project', (Join-Path $probeRoot 'check.csproj'), '-c', 'Release', '-r', 'win-x64', '--no-build', '--no-restore', '--', (Join-Path $probeRoot ('fixtures-' + [Guid]::NewGuid().ToString('N'))))
+$fixture = Join-Path $probeRoot ('fixtures-' + [Guid]::NewGuid().ToString('N'))
+$arguments = @('run', '--project', (Join-Path $probeRoot 'check.csproj'), '-c', 'Release', '-r', 'win-x64', '--no-build', '--no-restore', '--', $fixture)
+if ($ReplacementBenchmark) {
+    $arguments += @('--replacement-benchmark', (Resolve-Path -LiteralPath $DistributionRoot).Path)
+    $external = $null
+    try {
+        if ($BenchmarkInstallVolume) {
+            $candidate = Join-Path $BenchmarkInstallVolume ('naut-update-benchmark-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path $candidate -ErrorAction Stop | Out-Null
+            $external = $candidate
+            $arguments += $external
+        }
+        & dotnet @arguments
+        if ($LASTEXITCODE -ne 0) { throw 'Replacement benchmark failed.' }
+    }
+    finally {
+        if ($external -and (Test-Path -LiteralPath $external)) { Remove-Item -LiteralPath $external -Recurse -Force }
+        if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
+    }
+    return
+}
 if ($BaselineZip -or $DistributionRoot -or $RequireSignature) {
     if (!$BaselineZip -or !$DistributionRoot -or $PackageRoot) {
         throw 'Package replacement verification requires BaselineZip and DistributionRoot.'

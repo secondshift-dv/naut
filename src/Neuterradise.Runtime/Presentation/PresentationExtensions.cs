@@ -363,7 +363,7 @@ public sealed partial class PresentationCompiler
         return context.Enum(spec, "identityPlacement", ["beside", "below", "overlay"], "below");
     }
 
-    private static ArtworkPlacement? ReadArtworkPlacement(JsonElement layer, string property, SpecContext context, int order, bool canvas = false)
+    private static ArtworkPlacement? ReadArtworkPlacement(JsonElement layer, string property, SpecContext context, int order, bool canvas = false, double minSize = 0.05)
     {
         if (!layer.TryGetProperty(property, out var value)) return null;
         if (context.ContractVersion < 3 || value.ValueKind != JsonValueKind.Object)
@@ -374,8 +374,8 @@ public sealed partial class PresentationCompiler
         return new ArtworkPlacement(
             context.Number(value, "x", 0, -1, 1),
             context.Number(value, "y", 0, -1, 1),
-            context.Number(value, "width", 1, 0.05, 2),
-            context.Number(value, "height", 1, 0.05, 2),
+            context.Number(value, "width", 1, minSize, 2),
+            context.Number(value, "height", 1, minSize, 2),
             context.Enum(value, "horizontal", ["left", "center", "right"], "left"),
             context.Enum(value, "vertical", ["top", "center", "bottom"], "top"),
             (int)context.Number(value, "order", order, 0, canvas ? MaxCompositionNodes - 1 : MaxBackdropLayers - 1));

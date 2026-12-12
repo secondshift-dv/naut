@@ -26,6 +26,8 @@ public enum MediaFrameStyle
 /// One Profile-owned media-card composition. The card tree is fixed; this definition changes only
 /// geometry, visibility and styling. It never owns media bytes, queries, paging or hover-video lifetime.
 /// </summary>
+public sealed record LiveMetadataPresentationPlan(bool Scrim, bool Labels, string? DimensionsColor, string? DurationColor, string? TypeColor);
+
 public sealed record MediaLayoutDefinition(
     string Id,
     string DisplayName,
@@ -47,6 +49,7 @@ public sealed record MediaLayoutDefinition(
 {
     public IReadOnlyDictionary<string, ComponentVisualStyle>? Visuals { get; init; }
     public bool ShowDecorativeHeart { get; init; } = true;
+    public LiveMetadataPresentationPlan? LiveMetadata { get; init; }
     public MediaAperturePlan? Aperture { get; init; }
     public string? ArtworkOverlayPath { get; init; }
     public string? ArtworkOverlayIdentity { get; init; }

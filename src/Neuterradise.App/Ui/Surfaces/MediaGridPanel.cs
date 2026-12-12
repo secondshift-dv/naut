@@ -33,7 +33,6 @@ public sealed class MediaGridPanel : IDisposable
     private MediaLayoutDefinition _layout;
     private string _browse = "wall";
     private MediaCollectionPlan? _collection;
-    private int _observedPage;
     private ComboBox? _relationDropdown;
     private ComboBox? _orderDropdown;
     private PaginationBar? _pager;
@@ -42,7 +41,6 @@ public sealed class MediaGridPanel : IDisposable
     {
         _services = services;
         _vm = vm;
-        _observedPage = vm.CurrentPage;
         _context = context;
         _resolve = resolve ?? ((slot, current) => _services.Presentation.ResolveCompiled(slot, current));
         _layout = ResolveLayout();
@@ -80,8 +78,8 @@ public sealed class MediaGridPanel : IDisposable
             () => _vm.TotalPages,
             MediaGridViewModel.PageSizeOptions,
             () => _vm.PageSize,
-            size => _vm.PageSize = size,
-            _vm.GoToPage);
+            size => { _vm.PageSize = size; _root.DispatcherQueue.TryEnqueue(() => bringMediaIntoView?.Invoke()); },
+            page => { if (page == _vm.CurrentPage) return; _vm.GoToPage(page); _root.DispatcherQueue.TryEnqueue(() => bringMediaIntoView?.Invoke()); });
         _pager = pager;
         pager.ApplyPresentation(_layout.Pager, _layout.Dropdowns?.GetValueOrDefault("pageSize"), false);
         _bag.Add(pager);
@@ -96,14 +94,7 @@ public sealed class MediaGridPanel : IDisposable
         UpdateState();
         _root.SizeChanged += (_, _) => RefreshLayout();
         _repeater.SizeChanged += (_, _) => RefreshLayout();
-        _bag.Add(Observe.Props(_vm, () =>
-        {
-            if (_observedPage == _vm.CurrentPage) return;
-            _observedPage = _vm.CurrentPage;
-            // The owning Profile page can bring Media into view immediately on pagination.
-            // Waiting for another State change can miss the scroll when the query stays Ready.
-            _root.DispatcherQueue.TryEnqueue(() => bringMediaIntoView?.Invoke());
-        }, nameof(MediaGridViewModel.CurrentPage)));
+
     }
 
     public FrameworkElement View => _root;

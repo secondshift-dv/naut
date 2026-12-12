@@ -26,6 +26,12 @@ internal sealed class LiveHeartOverlay : SKCanvasElement
          (0.94f, 0.80f, 9, 85), (0.88f, 0.88f, 12, 98)];
 
     private bool _showDecorativeHeart = true;
+    private bool _showScrim = true;
+    public bool ShowScrim
+    {
+        get => _showScrim;
+        set { if (_showScrim == value) return; _showScrim = value; Invalidate(); }
+    }
 
     public bool ShowDecorativeHeart
     {
@@ -43,11 +49,14 @@ internal sealed class LiveHeartOverlay : SKCanvasElement
         if (area.Width <= 0 || area.Height <= 0) return;
         var w = (float)area.Width;
         var h = (float)area.Height;
-        var bottom = Math.Min(88, h * .42f);
-        using var shader = SKShader.CreateLinearGradient(new SKPoint(0, h - bottom), new SKPoint(0, h),
-            [SKColors.Transparent, new SKColor(0, 0, 0, 164)], null, SKShaderTileMode.Clamp);
-        using var scrim = new SKPaint { Shader = shader };
-        canvas.DrawRect(SKRect.Create(0, h - bottom, w, bottom), scrim);
+        if (ShowScrim)
+        {
+            var bottom = Math.Min(88, h * .42f);
+            using var shader = SKShader.CreateLinearGradient(new SKPoint(0, h - bottom), new SKPoint(0, h),
+                [SKColors.Transparent, new SKColor(0, 0, 0, 164)], null, SKShaderTileMode.Clamp);
+            using var scrim = new SKPaint { Shader = shader };
+            canvas.DrawRect(SKRect.Create(0, h - bottom, w, bottom), scrim);
+        }
         if (!ShowDecorativeHeart) return;
         using var heart = SKPath.ParseSvgPathData("M12 21 C10 19 3 14 3 8 C3 2 10 1 12 6 C14 1 21 2 21 8 C21 14 14 19 12 21 Z");
         using var paint = new SKPaint { IsAntialias = true };
@@ -96,6 +105,12 @@ public sealed class IconView : SKCanvasElement
     private string _key;
     private string _color;
     private bool _filled;
+    private bool _artworkOutline;
+    internal bool ArtworkOutline
+    {
+        get => _artworkOutline;
+        set { if (_artworkOutline == value) return; _artworkOutline = value; Invalidate(); }
+    }
     private bool _selected;
     private ComponentVisualStyle? _componentStyle;
     private ThemeRuntime? _registeredTheme;
@@ -234,6 +249,16 @@ public sealed class IconView : SKCanvasElement
         };
         canvas.Save();
         canvas.Scale(scale);
+        if (ArtworkOutline)
+        {
+            using var outline = new SKPaint
+            {
+                IsAntialias = true, Color = new SKColor(20, 15, 26, 255),
+                Style = SKPaintStyle.Stroke, StrokeWidth = paint.StrokeWidth + 2.6f,
+                StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round,
+            };
+            canvas.DrawPath(path, outline);
+        }
         if (_filled)
         {
             paint.Style = SKPaintStyle.Fill;

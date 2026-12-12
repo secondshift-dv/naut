@@ -431,7 +431,10 @@ public sealed partial class PresentationCompiler
             context.Number(marquee, "spacing", 0, 0, 24),
             context.Number(marquee, "inset", 0, 0, 24),
             context.Bool(marquee, "showMetadata", true),
-            context.Color(marquee, "textColor", "token:textInverse"));
+            context.Color(marquee, "textColor", "token:textInverse"))
+        {
+            OpenButtonStyle = ReadSceneButtonStyle(marquee, context, context.ContractVersion >= 5),
+        };
     }
 
     private static GalleryLayoutPlan? CompileGalleryLayout(JsonElement spec, SpecContext context)
@@ -494,6 +497,25 @@ public sealed partial class PresentationCompiler
                 var actionArtwork = context.OptionalString(authored, "actionArtwork");
                 if (viewportArtwork is not null && background is not null)
                     context.Error("scene.viewportArtwork", "Use either viewport artwork or a field background.");
+                GalleryViewportMotionPlan? viewportMotion = null;
+                if (Contract5Object(authored, context, "viewportMotion", "asset", "position", "motion") is { } motionSpec)
+                {
+                    if (viewportArtwork is null)
+                        context.Error("scene.viewportMotion", "Viewport motion requires viewportArtwork.");
+                    if (context.Definition.Performance.MaxAnimatedLayers < 1)
+                        context.Error("scene.viewportMotion", "Viewport motion requires a declared animated layer.");
+                    var asset = context.Asset(context.String(motionSpec, "asset", ""), PackAssetKind.Image, "scene.viewportMotion.asset");
+                    var position = ReadArtworkPlacement(motionSpec, "position", context, 0, minSize: 0.001);
+                    var motion = ReadSceneMotion(motionSpec, context, "image");
+                    if (position is not { } bounds || bounds.X < 0 || bounds.Y < 0
+                        || bounds.X + bounds.Width > 1.000001 || bounds.Y + bounds.Height > 1.000001
+                        || bounds.Horizontal != "left" || bounds.Vertical != "top" || bounds.Order != 0)
+                        context.Error("scene.viewportMotion.position", "Use a bounded top-left normalized placement.");
+                    else if (motion is null)
+                        context.Error("scene.viewportMotion.motion", "A motion timeline is required.");
+                    else if (asset is not null)
+                        viewportMotion = new(asset, bounds, motion);
+                }
                 scene = new(background, foreground,
                     overlay is null ? null : context.Asset(overlay, PackAssetKind.Image, "scene.itemOverlay"),
                     context.Number(authored, "itemInset", 0, 0, 0.3), sizing,
@@ -505,7 +527,10 @@ public sealed partial class PresentationCompiler
                     context.Number(authored, "headerSpace", 0, 0, .35),
                     actionArtwork is null ? null : context.Asset(actionArtwork, PackAssetKind.Image, "scene.actionArtwork"),
                     context.Color(authored, "actionText", "#FFFF68C8"),
-                    context.Color(authored, "actionHoverText", "#FFFFC5EA"));
+                    context.Color(authored, "actionHoverText", "#FFFFC5EA"))
+                {
+                    ViewportMotion = viewportMotion,
+                };
             }
         }
         GalleryResponsivePlan? responsive = null;
@@ -680,6 +705,18 @@ public sealed partial class PresentationCompiler
             }
         }
 
+        LiveMetadataPresentationPlan? liveMetadata = null;
+        if (Contract5Object(spec, context, "liveMetadata", "scrim", "labels", "dimensionsColor", "durationColor", "typeColor") is { } live)
+        {
+            if (placement != "live-overlay") context.Error("liveMetadata", "Live metadata styling requires live-overlay.");
+            foreach (var key in new[] { "scrim", "labels" })
+                if (live.TryGetProperty(key, out var value) && value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    context.Error("liveMetadata." + key, "Expected a boolean.");
+            string? Color(string key) => live.TryGetProperty(key, out _) ? context.Color(live, key, "token:onMediaPrimary") : null;
+            liveMetadata = new(context.Bool(live, "scrim", true), context.Bool(live, "labels", false),
+                Color("dimensionsColor"), Color("durationColor"), Color("typeColor"));
+        }
+
         return new ProfileMediaLayoutPlan(new MediaLayoutDefinition(
             layoutId,
             context.Definition.Name,
@@ -717,6 +754,7 @@ public sealed partial class PresentationCompiler
             {
                 Visuals = ReadComponentVisuals(spec, context, media: true),
                 ShowDecorativeHeart = context.Bool(spec, "showDecorativeHeart", true),
+                LiveMetadata = liveMetadata,
                 Aperture = ReadAperture(spec, context),
                 ArtworkOverlayPath = artworkOverlayPath,
                 ArtworkOverlayIdentity = artworkOverlayIdentity,

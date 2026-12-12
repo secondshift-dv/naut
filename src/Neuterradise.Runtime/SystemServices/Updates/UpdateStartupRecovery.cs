@@ -78,6 +78,9 @@ public sealed class UpdateStartupRecovery
         }
 
         var state = stateRead.Value!;
+        string? HelperFailure() => UpdateFailureDiagnostic.TryRead(
+            _appState.GetUpdateToolsPath(state.OperationId), state.OperationId,
+            state.HandoffSha256, state.ManifestAuthoritySha256);
         UpdateHandoff? approvedHandoff = null;
         if (!state.IsTerminal && state.Cutoff != UpdateStartupCutoff.CleanupPending && state.HandoffSha256 is not null)
         {
@@ -122,7 +125,7 @@ public sealed class UpdateStartupRecovery
         {
             var abortedPaths = GetReplacementPaths(state.OperationId);
             if (!Directory.Exists(_install.Root)
-                || Directory.Exists(abortedPaths.BackupRoot))
+                || Path.Exists(abortedPaths.BackupRoot))
             {
                 return await BlockAsync(
                     state.OperationId,
@@ -133,12 +136,16 @@ public sealed class UpdateStartupRecovery
                     cancellationToken).ConfigureAwait(false);
             }
 
+            var hasEvidence = Directory.Exists(_appState.GetUpdateToolsPath(state.OperationId));
+            var abortReason = hasEvidence ? AppendFailureDetail(state.AbortReason ?? "Update aborted.", HelperFailure()) : null;
             var cleanup = await _terminalCleanup
                 .CleanupAbortedNoMutationAsync(
                     state.OperationId,
                     cancellationToken)
                 .ConfigureAwait(false);
-            return UpdateStartupRecoveryResult.NoAction(cleanup.SafeError);
+            return UpdateStartupRecoveryResult.NoAction(
+                abortReason is not null ? AppendFailureDetail(abortReason, cleanup.SafeError) : cleanup.SafeError)
+                with { OperationId = state.OperationId };
         }
 
         if (state.Cutoff == UpdateStartupCutoff.CleanupPending)
@@ -163,6 +170,7 @@ public sealed class UpdateStartupRecovery
 
         if (state.Cutoff == UpdateStartupCutoff.RecoveryRequired)
         {
+            string? recoveryDetail = null;
             // Only an operation-bound external repair may clear this startup barrier. A legacy
             // barrier without a durable origin stays blocked; it must never guess rollback safety.
             if (approvedHandoff is not null && state.RecoveryOrigin is UpdateStartupCutoff.HandoffPending or UpdateStartupCutoff.CatalogWriteStarted)
@@ -172,6 +180,7 @@ public sealed class UpdateStartupRecovery
                 if (repair.IsValid && repair.Value is { } repairPlan &&
                     repairPlan.ManifestAuthoritySha256 == state.ManifestAuthoritySha256)
                 {
+                    recoveryDetail = repairPlan.FailureDetail;
                     if (repairPlan.Step == "ExternalReplacementCompleted")
                     {
                         var verified = await VerifyInstalledReplacementAsync(state, approvedHandoff, repairPaths,
@@ -179,7 +188,7 @@ public sealed class UpdateStartupRecovery
                         if (verified.CanContinue && verified.ReplacementInstalled)
                             await _stateStore.PublishVerifiedRecoveryAsync(new(state.OperationId,
                                 UpdateStartupCutoff.CatalogWriteStarted, repairPaths.BackupRoot, DateTimeOffset.UtcNow), cancellationToken).ConfigureAwait(false);
-                        return verified;
+                        return WithRecoveryWarning(verified, repairPlan.FailureDetail);
                     }
                     if (repairPlan.Step == "ExternalRestoredFromBackup" && state.RecoveryOrigin == UpdateStartupCutoff.HandoffPending &&
                         Directory.Exists(_install.Root) && !Path.Exists(repairPaths.BackupRoot))
@@ -191,9 +200,11 @@ public sealed class UpdateStartupRecovery
                             {
                                 await _stateStore.PublishVerifiedRecoveryAsync(new(state.OperationId,
                                     UpdateStartupCutoff.AbortedNoMutation, null, DateTimeOffset.UtcNow,
-                                    "Externally restored verified pre-replacement install."), cancellationToken).ConfigureAwait(false);
+                                    AppendFailureDetail("Externally restored verified pre-replacement install.", repairPlan.FailureDetail)), cancellationToken).ConfigureAwait(false);
                                 var cleanup = await _terminalCleanup.CleanupAbortedNoMutationAsync(state.OperationId, cancellationToken).ConfigureAwait(false);
-                                return UpdateStartupRecoveryResult.NoAction(cleanup.SafeError);
+                                return UpdateStartupRecoveryResult.NoAction(AppendFailureDetail(
+                                    AppendFailureDetail("Externally restored verified pre-replacement install.", repairPlan.FailureDetail),
+                                    cleanup.SafeError)) with { OperationId = state.OperationId };
                             }
                         }
                         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
@@ -201,7 +212,7 @@ public sealed class UpdateStartupRecovery
                 }
             }
             return UpdateStartupRecoveryResult.Blocked(state.OperationId, state.BackupPath,
-                "Update replacement recovery is required before startup can continue.");
+                AppendFailureDetail("Update replacement recovery is required before startup can continue.", recoveryDetail ?? HelperFailure()));
         }
 
         if (state.Cutoff == UpdateStartupCutoff.CatalogWriteStarted)
@@ -224,8 +235,8 @@ public sealed class UpdateStartupRecovery
                     cancellationToken).ConfigureAwait(false);
 
             // After catalog writes begin, never roll back to the old executable.
-            return await VerifyInstalledReplacementAsync(state, approvedHandoff, catalogWritePaths,
-                catalogWritePlan.ManifestAuthoritySha256, cancellationToken).ConfigureAwait(false);
+            return WithRecoveryWarning(await VerifyInstalledReplacementAsync(state, approvedHandoff, catalogWritePaths,
+                catalogWritePlan.ManifestAuthoritySha256, cancellationToken).ConfigureAwait(false), catalogWritePlan.FailureDetail);
         }
 
         if (state.Cutoff
@@ -240,6 +251,19 @@ public sealed class UpdateStartupRecovery
         }
 
         var paths = GetReplacementPaths(state.OperationId);
+        if (approvedHandoff is not null)
+        {
+            if (!RootPathRules.AreSameRoot(approvedHandoff.DestinationInstallRoot, _install.Root)
+                || !RootPathRules.AreSameRoot(approvedHandoff.SourcePayloadPath, paths.PayloadRoot)
+                || (!string.IsNullOrWhiteSpace(_vaultRoot) &&
+                    (string.IsNullOrWhiteSpace(approvedHandoff.VaultRoot)
+                     || !RootPathRules.AreSameRoot(approvedHandoff.VaultRoot, _vaultRoot))))
+                return await BlockAsync(state.OperationId, state.BackupPath,
+                    "Update handoff path authority differs from startup authority.", cancellationToken).ConfigureAwait(false);
+        }
+        UpdatePathGuard.RequireDisjoint(_vaultRoot is null
+            ? [_install.Root, _appState.Root, paths.StagingRoot, paths.BackupRoot]
+            : [_install.Root, _appState.Root, paths.StagingRoot, paths.BackupRoot, _vaultRoot]);
         var planRead = await _recoveryStore
             .ReadAsync(
                 state.OperationId,
@@ -248,6 +272,31 @@ public sealed class UpdateStartupRecovery
                 cancellationToken)
             .ConfigureAwait(false);
 
+        // A rename and its journal publication are separate durable operations. If the
+        // bound original identity is already back at InstallRoot, stale/missing journal
+        // evidence cannot prevent a pre-catalog rollback from converging.
+        var identityPath = Path.Combine(_appState.GetUpdateToolsPath(state.OperationId), "backup.identity");
+        if (state.HandoffSha256 is not null && approvedHandoff is not null
+            && Directory.Exists(_install.Root) && !Path.Exists(paths.BackupRoot)
+            && Path.Exists(identityPath))
+        {
+            try
+            {
+                if (!UpdateBackupIdentity.Matches(_appState.GetUpdateToolsPath(state.OperationId),
+                        _install.Root, state.HandoffSha256, cancellationToken))
+                    throw new IOException("Original installation identity differs from approved backup.");
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return await BlockAsync(state.OperationId, null,
+                    "Original installation cannot be verified after possible rollback.", cancellationToken).ConfigureAwait(false);
+            }
+            return await PublishAbortedNoMutationAndCleanupAsync(state.OperationId,
+                AppendFailureDetail("Verified original installation retained or restored before catalog access.",
+                    planRead.Value?.FailureDetail ?? HelperFailure()),
+                cancellationToken).ConfigureAwait(false);
+        }
+
         if (planRead.IsCorrupt)
         {
             return await BlockAsync(
@@ -255,14 +304,14 @@ public sealed class UpdateStartupRecovery
                 Directory.Exists(paths.BackupRoot)
                     ? paths.BackupRoot
                     : null,
-                planRead.SafeError
-                ?? "Update recovery journal is corrupt; startup cannot prove a safe replacement state.",
+                AppendFailureDetail(planRead.SafeError
+                ?? "Update recovery journal is corrupt; startup cannot prove a safe replacement state.", HelperFailure()),
                 cancellationToken).ConfigureAwait(false);
         }
 
         if (planRead.IsMissing)
         {
-            if (Directory.Exists(paths.BackupRoot)
+            if (Path.Exists(paths.BackupRoot)
                 || !Directory.Exists(_install.Root))
             {
                 return await BlockAsync(
@@ -270,28 +319,55 @@ public sealed class UpdateStartupRecovery
                     Directory.Exists(paths.BackupRoot)
                         ? paths.BackupRoot
                         : null,
-                    "Update recovery journal is missing after possible filesystem mutation.",
+                    AppendFailureDetail("Update recovery journal is missing after possible filesystem mutation.", HelperFailure()),
                     cancellationToken).ConfigureAwait(false);
             }
 
             return await PublishAbortedNoMutationAndCleanupAsync(
                 state.OperationId,
-                "No replacement filesystem mutation is present.",
+                AppendFailureDetail("No replacement filesystem mutation is present.", HelperFailure()),
                 cancellationToken).ConfigureAwait(false);
         }
 
         var plan = planRead.Value!;
+        if (state.ManifestAuthoritySha256 is not null && plan.ManifestAuthoritySha256 != state.ManifestAuthoritySha256)
+            return await BlockAsync(state.OperationId, Directory.Exists(paths.BackupRoot) ? paths.BackupRoot : null,
+                "Update recovery journal differs from approved manifest authority.", cancellationToken).ConfigureAwait(false);
+        string WithFailureDetail(string reason) => AppendFailureDetail(reason, plan.FailureDetail ?? HelperFailure());
+
+        if (plan.Step == "StagingPrepared" && approvedHandoff is not null
+            && Directory.Exists(paths.BackupRoot))
+        {
+            if (!Path.Exists(_install.Root))
+            {
+                try
+                {
+                    UpdateBackupIdentity.RestoreVerified(_appState.GetUpdateToolsPath(state.OperationId),
+                        _install.Root, paths.StagingRoot, paths.BackupRoot, state.HandoffSha256!);
+                    return await PublishAbortedNoMutationAndCleanupAsync(state.OperationId,
+                        WithFailureDetail("Interrupted backup rename restored before catalog access."), cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    return await BlockAsync(state.OperationId, paths.BackupRoot,
+                        WithFailureDetail("Interrupted backup rename could not be restored safely."), cancellationToken).ConfigureAwait(false);
+                }
+            }
+            if (Directory.Exists(_install.Root))
+                return await VerifyInstalledReplacementAsync(state, approvedHandoff, paths,
+                    plan.ManifestAuthoritySha256, cancellationToken).ConfigureAwait(false);
+        }
         if (plan.Step is "AbortedParentStillRunning"
             or "DeferredShutdownDeadlineExpired"
             or "StagingPrepared"
             or "RestoredFromBackup")
         {
             if (Directory.Exists(_install.Root)
-                && !Directory.Exists(paths.BackupRoot))
+                && !Path.Exists(paths.BackupRoot))
             {
                 return await PublishAbortedNoMutationAndCleanupAsync(
                     state.OperationId,
-                    $"Updater ended at safe step {plan.Step} before a replacement remained installed.",
+                    WithFailureDetail($"Updater ended at safe step {plan.Step} before a replacement remained installed."),
                     cancellationToken).ConfigureAwait(false);
             }
 
@@ -306,11 +382,14 @@ public sealed class UpdateStartupRecovery
 
         if (plan.Step == "ReplacementCompleted")
         {
-            return await VerifyInstalledReplacementAsync(
+            var verified = await VerifyInstalledReplacementAsync(
                 state, approvedHandoff,
                 paths,
                 plan.ManifestAuthoritySha256,
                 cancellationToken).ConfigureAwait(false);
+            return verified.CanContinue && verified.ReplacementInstalled && !string.IsNullOrWhiteSpace(plan.FailureDetail)
+                ? verified with { SafeError = WithFailureDetail("Replacement installed, but automatic restart reported a failure.") }
+                : verified;
         }
 
         if (plan.Step is "InstallMovedToBackup"
@@ -318,19 +397,19 @@ public sealed class UpdateStartupRecovery
                 or "ReplacementFailed"
             || plan.Step.StartsWith("Failed:", StringComparison.Ordinal))
         {
-            if (!Directory.Exists(_install.Root)
+            if (!Path.Exists(_install.Root)
                 && Directory.Exists(paths.BackupRoot))
             {
                 try
                 {
-                    if (state.HandoffSha256 is not null && !UpdateBackupIdentity.Matches(
-                        _appState.GetUpdateToolsPath(state.OperationId), paths.BackupRoot,
-                        state.HandoffSha256, cancellationToken))
-                        throw new IOException("Rollback backup identity could not be verified.");
-                    UpdatePathGuard.MoveSibling(paths.BackupRoot, _install.Root);
+                    if (state.HandoffSha256 is not null)
+                        UpdateBackupIdentity.RestoreVerified(_appState.GetUpdateToolsPath(state.OperationId),
+                            _install.Root, paths.StagingRoot, paths.BackupRoot, state.HandoffSha256);
+                    else
+                        UpdatePathGuard.MoveSibling(paths.BackupRoot, _install.Root);
                     return await PublishAbortedNoMutationAndCleanupAsync(
                         state.OperationId,
-                        "Interrupted replacement was restored from its deterministic backup before catalog access.",
+                        WithFailureDetail("Interrupted replacement was restored from its deterministic backup before catalog access."),
                         cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception exception) when (
@@ -340,7 +419,7 @@ public sealed class UpdateStartupRecovery
                     return await BlockAsync(
                         state.OperationId,
                         paths.BackupRoot,
-                        "Interrupted replacement backup could not be restored safely.",
+                        WithFailureDetail("Interrupted replacement backup could not be restored safely."),
                         cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -356,12 +435,12 @@ public sealed class UpdateStartupRecovery
             }
 
             if (Directory.Exists(_install.Root)
-                && !Directory.Exists(paths.BackupRoot)
+                && !Path.Exists(paths.BackupRoot)
                 && plan.Step == "ReplacementFailed")
             {
                 return await PublishAbortedNoMutationAndCleanupAsync(
                     state.OperationId,
-                    "Updater failed before InstallRoot was moved.",
+                    WithFailureDetail("Updater failed before InstallRoot was moved."),
                     cancellationToken).ConfigureAwait(false);
             }
 
@@ -370,7 +449,7 @@ public sealed class UpdateStartupRecovery
                 Directory.Exists(paths.BackupRoot)
                     ? paths.BackupRoot
                     : null,
-                "Update replacement filesystem state is ambiguous.",
+                WithFailureDetail("Update replacement filesystem state is ambiguous."),
                 cancellationToken).ConfigureAwait(false);
         }
 
@@ -560,8 +639,17 @@ public sealed class UpdateStartupRecovery
                 operationId,
                 cancellationToken)
             .ConfigureAwait(false);
-        return UpdateStartupRecoveryResult.NoAction(cleanup.SafeError);
+        return UpdateStartupRecoveryResult.NoAction(AppendFailureDetail(reason, cleanup.SafeError))
+            with { OperationId = operationId };
     }
+
+    private static string AppendFailureDetail(string reason, string? detail) =>
+        string.IsNullOrWhiteSpace(detail) ? reason : $"{reason} {detail[..Math.Min(detail.Length, 1024)]}";
+
+    private static UpdateStartupRecoveryResult WithRecoveryWarning(UpdateStartupRecoveryResult result, string? detail) =>
+        result.CanContinue && result.ReplacementInstalled && !string.IsNullOrWhiteSpace(detail)
+            ? result with { SafeError = AppendFailureDetail("Verified replacement recovered.", detail) }
+            : result;
 
     private async Task<UpdateStartupRecoveryResult> BlockAsync(
         Guid operationId,

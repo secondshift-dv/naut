@@ -230,6 +230,7 @@ public sealed class MediaCardView : Grid, IDisposable
         ConfigureLiveChrome(layout.MetadataPlacement == MediaMetadataPlacement.LiveOverlay);
         ApplyArtworkOverlay(layout);
         _hearts.ShowDecorativeHeart = layout.ShowDecorativeHeart;
+        _hearts.ShowScrim = layout.LiveMetadata?.Scrim ?? true;
         _liveHeart.Visibility = _live && layout.ShowDecorativeHeart ? Visibility.Visible : Visibility.Collapsed;
         ApplyControlVisuals(layout.Visuals);
         _selectionOutline.CornerRadius = new CornerRadius(_live ? 0 : Math.Max(0, layout.FrameRadius - layout.FrameThickness));
@@ -492,16 +493,24 @@ public sealed class MediaCardView : Grid, IDisposable
         {
             _liveTitle.Text = card.DisplayFileName ?? string.Empty;
             _liveTitle.Tip(_liveTitle.Text);
-            var details = new List<string>(3);
+            var live = _layout.LiveMetadata;
+            var details = new List<(string Text, string? Color)>(3);
+            string Label(string key, string value) => live?.Labels == true ? key + ": " + value : value;
             if (_layout.MetadataFields.Contains("dimensions") && card.PixelWidth is > 0 && card.PixelHeight is > 0)
-                details.Add($"{card.PixelWidth} \u00D7 {card.PixelHeight}");
+                details.Add((Label(UI.T("Inspector.Dimensions", "Dimensions"), $"{card.PixelWidth} \u00D7 {card.PixelHeight}"), live?.DimensionsColor));
             if (_layout.MetadataFields.Contains("duration") && card.IsVideo && !string.IsNullOrWhiteSpace(card.FormattedDuration))
-                details.Add(card.FormattedDuration);
-            if (_layout.MetadataFields.Contains("type")) details.Add(MediaSurfaceText.Type(card.MediaType));
+                details.Add((Label(UI.T("Inspector.Duration", "Duration"), card.FormattedDuration), live?.DurationColor));
+            if (_layout.MetadataFields.Contains("type"))
+                details.Add((Label(UI.T("Inspector.Type", "Type"), MediaSurfaceText.Type(card.MediaType)), live?.TypeColor));
+            var style = _layout.Visuals?.GetValueOrDefault("metadata");
             for (var i = 0; i < lines.Length; i++)
             {
-                lines[i].Text = i < details.Count ? details[i] : string.Empty;
-                lines[i].Visibility = i < details.Count ? Visibility.Visible : Visibility.Collapsed;
+                var visible = i < details.Count;
+                lines[i].Text = visible ? details[i].Text : string.Empty;
+                lines[i].Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                ThemeRuntime.Current.ApplyType(lines[i], i == 0 ? "caption" : "micro",
+                    (visible ? details[i].Color : null) ?? style?.TextColor ?? "onMediaPrimary",
+                    style?.TextSize, style?.TextWeight, style?.FontRole);
             }
             return;
         }

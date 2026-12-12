@@ -41,6 +41,7 @@ internal sealed class LivingNavigationButton : Button
     private bool _selected;
     private bool _pointerOver;
     private bool _compact;
+    private bool _artworkContrast;
     private SceneButtonStyle? _appliedScope;
     private static readonly string[] ScopedResourceKeys =
     [
@@ -216,6 +217,13 @@ internal sealed class LivingNavigationButton : Button
         ApplyPadding();
     }
 
+    public void SetArtworkContrast(bool enabled)
+    {
+        if (_artworkContrast == enabled) return;
+        _artworkContrast = enabled;
+        ApplyVisualState();
+    }
+
     private void ApplyPadding()
     {
         var theme = ThemeRuntime.Current;
@@ -270,6 +278,7 @@ internal sealed class LivingNavigationButton : Button
             _baseIcon.ColorToken = "signatureGold";
             _detailIcon.ColorToken = "signatureGold";
             ApplyScopedStyle();
+            ApplyArtworkContrast();
             return;
         }
 
@@ -319,6 +328,19 @@ internal sealed class LivingNavigationButton : Button
             _secondaryLabel.Foreground = theme.Brush("textPrimary");
         }
         ApplyScopedStyle();
+        ApplyArtworkContrast();
+    }
+
+    private void ApplyArtworkContrast()
+    {
+        _baseIcon.ArtworkOutline = _detailIcon.ArtworkOutline = _artworkContrast;
+        if (_vaultBadge?.Child is IconView vaultIcon)
+        {
+            vaultIcon.ArtworkOutline = _artworkContrast;
+            vaultIcon.ColorToken = _artworkContrast ? "#FFFFFFFF" : "accent";
+        }
+        if (!_artworkContrast) return;
+        _baseIcon.ColorToken = _detailIcon.ColorToken = _signature ? "signatureGold" : "#FFFFFFFF";
     }
 
     private void ApplyScopedStyle()

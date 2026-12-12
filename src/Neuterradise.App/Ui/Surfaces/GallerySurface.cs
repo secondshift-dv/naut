@@ -41,6 +41,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
     private GalleryLayoutPlan _layout = null!;
     private BackdropView? _sceneBackground;
     private SkImageView? _viewportArtwork;
+    private FrameworkElement? _viewportMotion;
     private BackdropView? _sceneForeground;
     private bool _measurePinboardByCardAspect;
     private int _presentationGeneration;
@@ -205,8 +206,39 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             _viewportArtwork.Source = null;
             _viewportArtwork = null;
         }
+        if (_viewportMotion is not null)
+        {
+            _root.Children.Remove(_viewportMotion);
+            _viewportMotion = null;
+        }
+        if (_layout.Scene?.ViewportMotion is { } motion)
+        {
+            _viewportMotion = CreateViewportMotion(motion, animate: true, contentIdentity);
+            Grid.SetRowSpan(_viewportMotion, 3);
+            _root.Children.Insert(1, _viewportMotion);
+        }
         Update(ref _sceneBackground, _layout.Scene?.Background, false);
         Update(ref _sceneForeground, _layout.Scene?.Foreground, true);
+    }
+
+    internal static FrameworkElement CreateViewportMotion(GalleryViewportMotionPlan plan, bool animate, string? contentIdentity)
+    {
+        var image = new SkImageView
+        {
+            Source = ImageRef.FromPath(plan.AssetPath, 512, contentIdentity),
+            PlaceholderToken = "transparent",
+            Transform = MediaTransformState.Default with { Fit = "stretch" },
+            IsHitTestVisible = false,
+        };
+        // Rotate in source coordinates, then project to the authored viewport rectangle.
+        // This keeps a side-view rotor foreshortened at every responsive window size.
+        FrameworkElement visual = animate ? new SceneMotionView(image, plan.Motion, 1) : image;
+        visual.Width = visual.Height = 256;
+        var projection = new Viewbox { Child = visual, Stretch = Microsoft.UI.Xaml.Media.Stretch.Fill,
+            IsHitTestVisible = false };
+        var canvas = new SurfaceComposer.AdaptiveCanvas(1, 1200, stretchToViewport: true) { IsHitTestVisible = false };
+        canvas.Add(projection, plan.Placement);
+        return canvas;
     }
 
     private void ApplyLayout(bool refreshItems = true)

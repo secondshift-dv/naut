@@ -162,7 +162,7 @@ public sealed partial class CustomizationCenter
                 showRecently: _session.Resolve(PresentationSlots.HomeLayout).ShowRecently);
         if (descriptor.Id == PresentationSlots.GalleryLayout)
         {
-            return GalleryLayoutOptionPreview(definition.PlanAs<GalleryLayoutPlan>());
+            return GalleryLayoutOptionPreview(definition.PlanAs<GalleryLayoutPlan>(), definition.ContentIdentity);
         }
         if (descriptor.Id == PresentationSlots.ProfileLayout)
         {
@@ -222,7 +222,7 @@ public sealed partial class CustomizationCenter
         return null;
     }
 
-    private FrameworkElement GalleryLayoutOptionPreview(GalleryLayoutPlan layout)
+    private FrameworkElement GalleryLayoutOptionPreview(GalleryLayoutPlan layout, string? contentIdentity)
     {
         var stage = new Grid
         {
@@ -231,10 +231,12 @@ public sealed partial class CustomizationCenter
             Background = ThemeRuntime.Current.Brush("canvas"),
         };
         if (layout.Scene?.ViewportArtwork is { } artwork)
-            stage.Children.Add(new SkImageView { Source = ImageRef.FromPath(artwork, 480), PlaceholderToken = "transparent",
+            stage.Children.Add(new SkImageView { Source = ImageRef.FromPath(artwork, 480, contentIdentity), PlaceholderToken = "transparent",
                 Transform = MediaTransformState.Default with { Fit = "stretch" } });
         else if (layout.Scene?.Background is { } background)
             stage.Children.Add(BackdropView.Preview(background, 132, PresentationVisualPriority.VisiblePreview));
+        if (layout.Scene?.ViewportMotion is { } motion)
+            stage.Children.Add(GallerySurface.CreateViewportMotion(motion, animate: false, contentIdentity));
         var sample = _services.Root?.SampleCard(null);
         if (sample is null)
         {

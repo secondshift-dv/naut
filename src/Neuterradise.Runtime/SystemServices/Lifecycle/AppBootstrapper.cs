@@ -114,6 +114,10 @@ public sealed class AppBootstrapper
                     throw new InvalidOperationException(
                         updateRecoveryResult.SafeError ?? "Application startup is blocked because update recovery is required.");
                 }
+                if (updateRecoveryResult.SafeError is { } updateWarning)
+                    _diagnostics?.Write(new DiagnosticEvent(DateTimeOffset.UtcNow, DiagnosticSeverity.Warning,
+                        DiagnosticCapability, "UPDATE_STARTUP_WARNING", SafeErrorDetail: updateWarning,
+                        OperationId: updateRecoveryResult.OperationId));
             }
 
             _paths.EnsureStructuralDirectories();

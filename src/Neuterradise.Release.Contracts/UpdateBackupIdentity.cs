@@ -19,14 +19,16 @@ public static class UpdateBackupIdentity
         void Visit(string directory)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using var pins = UpdatePathGuard.PinDirectory(directory);
             foreach (var entry in Directory.EnumerateFileSystemEntries(directory).Order(StringComparer.Ordinal))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                UpdatePathGuard.Resolve(entry);
                 var name = Path.GetRelativePath(root, entry).Replace('\\', '/');
-                if (Directory.Exists(entry))
+                var attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Backup inventory contains a reparse entry.");
+                if ((attributes & FileAttributes.Directory) != 0)
                 {
+                    using var child = UpdatePathGuard.PinChildDirectory(entry);
                     Record("D"); Record(name); Visit(entry);
                 }
                 else
@@ -37,8 +39,29 @@ public static class UpdateBackupIdentity
                 }
             }
         }
+        // Root ancestors remain pinned throughout traversal. Each recursive call pins its
+        // immediate child; regular-file opens independently reject reparse entries.
+        using var pins = UpdatePathGuard.PinDirectory(root);
         Visit(root);
         return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+
+    // Call under the operation lease before catalog writes, with validated disjoint roots.
+    // An occupied target may be moved only with its operation-bound directory identity.
+    public static void RestoreVerified(string operationDir, string installRoot, string stagingRoot,
+        string backupRoot, string handoffSha256, string? replacementDirectoryIdentity = null)
+    {
+        if (!Matches(operationDir, backupRoot, handoffSha256, CancellationToken.None))
+            throw new IOException("Rollback backup identity could not be verified.");
+        if (Path.Exists(installRoot))
+        {
+            if (replacementDirectoryIdentity is null || Path.Exists(stagingRoot))
+                throw new IOException("Rollback destination is ambiguous; recovery evidence retained.");
+            UpdatePathGuard.MoveSibling(installRoot, stagingRoot, replacementDirectoryIdentity);
+        }
+        UpdatePathGuard.MoveSibling(backupRoot, installRoot);
+        if (!Matches(operationDir, installRoot, handoffSha256, CancellationToken.None))
+            throw new IOException("Restored install does not match the approved original.");
     }
 
     public static void RecordBeforeMove(string operationDir, string installRoot, string handoffSha256,
