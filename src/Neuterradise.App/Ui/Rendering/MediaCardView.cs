@@ -620,12 +620,9 @@ public sealed class MediaCardView : Grid, IDisposable
         }
 
         _observer = null;
-        foreach (var line in _metadataLines)
-        {
-            if (line.Inlines.Count > 1) line.Inlines.Clear();
-            line.Text = string.Empty;
-        }
-        _liveTitle.Text = string.Empty;
+        // UniformGridLayout recycles its sizing element inside Measure. Clearing text here
+        // invalidates that measure and can prevent the Profile from ever arranging.
+        // Bind/UpdateMetadata replaces the retained filename and metadata on reuse.
         _image.Source = null;
         _card = null;
         DataContext = null;

@@ -483,7 +483,7 @@ public sealed class FigureRuntime : IDisposable
                 if (message == FigureNative.EraseBackground) return new IntPtr(1);
                 if (message == FigureNative.Show)
                 {
-                    if (wParam != IntPtr.Zero) viewport.RenderClear();
+                    if (wParam != IntPtr.Zero) viewport.RequestVisibleRender();
                 }
                 if (message == FigureNative.MouseWheel)
                 {
@@ -566,6 +566,7 @@ public sealed class FigureViewportLease : IDisposable
     private long _visibilitySubscription;
     private bool _hasScene;
     private bool _resourceActive = true;
+    private bool _visibleRenderQueued;
     private FigureGesture _gesture;
     private int _dragX, _dragY;
 
@@ -846,6 +847,19 @@ public sealed class FigureViewportLease : IDisposable
             finally { Marshal.FreeHGlobal(pointer); }
         }
         finally { FigureNative.Release(ref buffer); }
+    }
+
+    internal void RequestVisibleRender()
+    {
+        // WM_SHOWWINDOW precedes the native visibility transition. Render once after it settles.
+        if (_disposed || _visibleRenderQueued) return;
+        _visibleRenderQueued = true;
+        if (!_host.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                _visibleRenderQueued = false;
+                if (!_disposed && _host.IsLoaded) RenderClear();
+            }))
+            _visibleRenderQueued = false;
     }
 
     public void RenderClear()
