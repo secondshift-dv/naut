@@ -264,7 +264,7 @@ public static class CollectionPrimitives
     };
 }
 
-public sealed record GalleryResponsivePlan(double ReferenceWidth, double NarrowWidth, int NarrowMaxColumns);
+public sealed record GalleryResponsivePlan(double ReferenceWidth, double NarrowWidth, int NarrowMaxColumns, bool Proportional = false);
 
 public sealed record GalleryLayoutPlan(
     string Primitive,
@@ -286,6 +286,14 @@ public sealed record GalleryLayoutPlan(
     {
         var referenceWidth = Responsive?.ReferenceWidth ?? 1200;
         var maximumColumns = Math.Max(1, MaxColumns);
+        if (Responsive?.Proportional == true)
+        {
+            // Keep the authored column target; only drop columns when even spacing and one DIP per slot cannot fit.
+            var usable = Math.Max(1, availableWidth);
+            var target = Math.Clamp((int)Math.Floor((usable + Spacing) / (1 + Spacing)), 1, maximumColumns);
+            var proportionalWidth = Math.Max(1, Math.Floor(Math.Min(ItemMaxWidth, (usable - (target - 1) * Spacing) / target) * 64) / 64);
+            return (target, proportionalWidth);
+        }
         var preferred = Math.Min(ItemMaxWidth, Math.Max(120, ItemMinWidth));
         var referenceColumns = Math.Clamp((int)Math.Floor((referenceWidth + Spacing) / (preferred + Spacing)), 1, maximumColumns);
         var normalWidth = Math.Min(ItemMaxWidth, (referenceWidth - (referenceColumns - 1) * Spacing) / referenceColumns);
@@ -378,6 +386,15 @@ public sealed record IdentityPresentationPlan(string Order, string Preferences, 
 
 public sealed record FigurePresentationPlan(double? Width, double? Height, bool ShowControls, bool ShowReset)
 {
+    public static (bool Controls, bool Reset) ResolveButtons(FigurePresentationPlan? plan, bool showControls, bool showReset) =>
+        (showControls && plan?.ShowControls != false, showReset && plan?.ShowReset != false);
+
+    public const double MinimumViewportWidth = 200;
+    public const double MinimumViewportHeight = 180;
+
+    public static bool FitsToolbar(double hostHeight, double toolbarHeight) =>
+        hostHeight <= 0 || hostHeight - Math.Max(0, toolbarHeight) >= MinimumViewportHeight;
+
     public double FitWidth(double availableWidth, double padding, bool sharesRow)
     {
         var limit = sharesRow ? availableWidth / 2 - 2 * padding - 16 : availableWidth - 2 * padding;

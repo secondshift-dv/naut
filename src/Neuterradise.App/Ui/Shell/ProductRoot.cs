@@ -64,8 +64,13 @@ public sealed partial class ProductRoot : Grid
     private FrameworkElement? _authoredNavigation;
     private NavigationScenePlan? _activeNavigation;
     private bool _authoredCustomizeVisible;
+    private bool _navigationFitRejected, _navigationValidationPending, _navigationValidationQueued, _applyingNavigation;
+    private NavigationOverlayPlacement? _effectiveOverlay;
+    private bool _customAvailable;
     private ShellNavigationConfiguration _shellNavigation;
     private bool _revealChrome, _navigatorEdge, _breadcrumbEdge, _savingShellNavigation;
+    private readonly SemaphoreSlim _shellNavigationGate = new(1, 1);
+    private int _pendingShellNavigation;
     private string _navigatorDock = "top";
     public ShellNavigationConfiguration ShellNavigation => _shellNavigation;
     private Button? _navigationRecovery;
@@ -138,6 +143,16 @@ public sealed partial class ProductRoot : Grid
         _shell.Children.Remove(_primaryNavigationHost);
         _shell.Children.Add(_primaryNavigationHost);
         _presentationWorkspace.SizeChanged += (_, _) => ApplyNavigationScene();
+        _navigationContainer.LayoutUpdated += (_, _) => QueueNavigationValidation();
+        foreach (var item in _navButtons) item.Button.SizeChanged += (_, _) => _navigationValidationPending = true;
+        if (_vaultButton is not null) _vaultButton.SizeChanged += (_, _) => _navigationValidationPending = true;
+        if (_customizeButton is not null) _customizeButton.SizeChanged += (_, _) => _navigationValidationPending = true;
+        if (_activityPill is not null) _activityPill.SizeChanged += (_, _) => _navigationValidationPending = true;
+        _navigationContainer.SizeChanged += (_, args) =>
+        {
+            UpdateNavigationClip();
+            _navigationValidationPending = true;
+        };
         Children.Add(_shell);
         ApplyNavigationScene();
 
@@ -161,6 +176,7 @@ public sealed partial class ProductRoot : Grid
         SizeChanged += (_, _) =>
         {
             ResourceGovernor.Shared.NotifyInteraction(InteractionSignal.Resize);
+            _navigationFitRejected = false;
             UpdateCustomizationLayout();
             ApplyNavigationScene();
         };
@@ -180,6 +196,7 @@ public sealed partial class ProductRoot : Grid
 
     private void OnThemeChanged() => UiDispatch.Run(() =>
     {
+        _navigationFitRejected = false;
         ApplyNativeTheme();
         ApplyNavigationScene();
         UpdateNavSelection();
@@ -206,7 +223,8 @@ public sealed partial class ProductRoot : Grid
             nav.BorderThickness = chrome is null
                 ? new Thickness(0, 0, 0, current.Tokens.Number("chromeBorderThickness", 1))
                 : ThemeRuntime.ControlEdge(chrome);
-            _navigationContainer.Background = nav.Background;
+            // The workspace overlay owns its background independently of docked chrome.
+            if (Grid.GetRow(_navigationContainer) != 2) _navigationContainer.Background = nav.Background;
         });
 
         var vaultName = Path.GetFileName(_services.Paths.Root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
@@ -273,7 +291,10 @@ public sealed partial class ProductRoot : Grid
         utilities.Margin = new Thickness(0, 0, 8, 0);
         navigation.Children.Add(utilities.At(0, 2));
 
-        navigation.SizeChanged += (_, _) => UpdateResponsiveTopBar(navigation.ActualWidth);
+        navigation.SizeChanged += (_, _) =>
+        {
+            if (_authoredNavigation is null) UpdateResponsiveTopBar(navigation.ActualWidth);
+        };
         _navigationContainer.Children.Add(navigation);
         return _navigationContainer;
     }
@@ -285,25 +306,34 @@ public sealed partial class ProductRoot : Grid
             _revealChrome = true;
             ApplyNavigationScene();
         }
-        else if (_activeNavigation is not null)
-            _services.RunUserAction(SetShellNavigationAsync(_shellNavigation with { Native = !_shellNavigation.Native }, preserveReveal: true),
+        else if (_customAvailable)
+            _services.RunUserAction(UpdateShellNavigationAsync(current => current with { Native = !current.Native }, preserveReveal: true),
                 "ProductRoot.SetShellNavigation", UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."));
     }
 
-    public async Task SetShellNavigationAsync(ShellNavigationConfiguration configuration, bool preserveReveal = false)
+    public Task SetShellNavigationAsync(ShellNavigationConfiguration configuration, bool preserveReveal = false) =>
+        UpdateShellNavigationAsync(_ => configuration, preserveReveal);
+
+    public async Task UpdateShellNavigationAsync(Func<ShellNavigationConfiguration, ShellNavigationConfiguration> change, bool preserveReveal = false)
     {
-        if (_savingShellNavigation) return;
+        _pendingShellNavigation++;
         _savingShellNavigation = true;
+        await _shellNavigationGate.WaitAsync();
         try
         {
-            configuration = configuration.Normalize();
+            var configuration = change(_shellNavigation).Normalize();
+            if (configuration == _shellNavigation) return;
             var result = await _services.Configuration.UpdateAsync(current => current with { ShellNavigation = configuration });
             if (!result.IsSaved) throw new InvalidOperationException(result.SafeErrorDetail);
             var cardVisibilityChanged = _shellNavigation.ShowsCardCustomize != configuration.ShowsCardCustomize
                 || !ReferenceEquals(_shellNavigation.PackCustomize, configuration.PackCustomize)
                 || _shellNavigation.ShowCustomizeButtons != configuration.ShowCustomizeButtons;
             var pageSizeChanged = _shellNavigation.WorkspaceGalleryPageSize != configuration.WorkspaceGalleryPageSize;
+            var figureButtonsChanged = _shellNavigation.ShowFigureControls != configuration.ShowFigureControls
+                || _shellNavigation.ShowFigureReset != configuration.ShowFigureReset;
             _shellNavigation = configuration;
+            if (figureButtonsChanged && _current is ProfileSurface profile) profile.RefreshFigureButtons();
+            _navigationFitRejected = false;
             if (pageSizeChanged)
                 foreach (var gallery in _topLevel.Values.OfType<GallerySurface>()) gallery.SetWorkspacePageSize(configuration.WorkspaceGalleryPageSize);
             if (cardVisibilityChanged)
@@ -312,11 +342,14 @@ public sealed partial class ProductRoot : Grid
             _navigatorEdge = _breadcrumbEdge = false;
             UpdateContextualAction();
         }
-        finally { _savingShellNavigation = false; }
+        finally
+        {
+            _pendingShellNavigation--;
+            _savingShellNavigation = _pendingShellNavigation != 0;
+            _shellNavigationGate.Release();
+            if (!_savingShellNavigation && _current is SettingsSurface settings) settings.RefreshShellNavigation();
+        }
     }
-
-    private static bool ChromeVisible(ShellVisibility visibility, bool edge, bool reveal) =>
-        reveal || visibility == ShellVisibility.Visible || visibility == ShellVisibility.AutoHide && edge;
 
     private void OnChromePointerMoved(object sender, PointerRoutedEventArgs args)
     {
@@ -336,8 +369,17 @@ public sealed partial class ProductRoot : Grid
             return point.X >= origin.X && point.X <= origin.X + element.ActualWidth
                 && point.Y >= origin.Y && point.Y <= origin.Y + element.ActualHeight;
         }
-        SetChromeEdges(navigator || Contains(_navigationContainer),
-            point.Y <= 12 || Contains(_navigationContainer) || Contains(_breadcrumbHost));
+        // A stage overlay may be inset from the window edge. Keep its approach corridor open.
+        if (_effectiveOverlay is { } position && _navigatorDock == "top")
+        {
+            var width = position.Width ?? ActualWidth;
+            var top = (_breadcrumbHost.Visibility == Visibility.Visible ? _breadcrumbHost.ActualHeight : 0) + position.Top;
+            navigator |= point.X >= position.Left && point.X <= position.Left + width && point.Y <= top + (_activeNavigation?.Extent ?? 0);
+        }
+        var breadcrumbTop = _navigatorDock == "top" && _effectiveOverlay is null && _navigationContainer.Visibility == Visibility.Visible
+            ? _navigationContainer.ActualHeight : 0;
+        var breadcrumbEdge = point.Y >= Math.Max(0, breadcrumbTop - 12) && point.Y <= breadcrumbTop + 12;
+        SetChromeEdges(navigator || Contains(_navigationContainer), breadcrumbEdge || Contains(_breadcrumbHost));
     }
 
     private void SetChromeEdges(bool navigator, bool breadcrumb)
@@ -378,18 +420,33 @@ public sealed partial class ProductRoot : Grid
 
     private void ApplyNavigationScene()
     {
-        if (_legacyNavigation is null || _navigationRecovery is null) return;
+        if (_applyingNavigation || _legacyNavigation is null || _navigationRecovery is null) return;
+        _applyingNavigation = true;
+        try { ApplyNavigationSceneCore(); }
+        finally { _applyingNavigation = false; }
+    }
+
+    private void ApplyNavigationSceneCore()
+    {
         var authored = ThemeRuntime.Current.ControlSkin?.Navigation;
         var showCustomize = ShowsContextualCustomize();
         if (!ReferenceEquals(_activeNavigation, authored) || _authoredCustomizeVisible != showCustomize)
         {
             _activeNavigation = authored;
             _authoredCustomizeVisible = showCustomize;
+            _navigationFitRejected = false;
             RestoreLegacyNavigation();
         }
         var route = _services.Navigation.CurrentRoute;
-        var safeRoute = NavigationScenePlan.SupportsRoute(route);
-        var plan = !_shellNavigation.Native && safeRoute && ActualWidth >= 640 ? authored : null;
+        var plan = authored?.SelectForRoute(route, false, ActualWidth);
+        var stageAspect = (_current as HomeSurface)?.StageAspect;
+        var crumbHeight = BreadcrumbShouldBeVisible(route, plan is not null && !_shellNavigation.HideSwitch)
+            ? Math.Max(0, _breadcrumbHost.Height) : 0;
+        var availableHeight = Math.Max(0, ActualHeight - crumbHeight);
+        var placement = plan?.ResolveOverlay(route, _customization is not null, stageAspect, ActualWidth, availableHeight, ActualWidth);
+        _customAvailable = plan is not null && !_navigationFitRejected && plan.FitsViewport(route, placement, ActualWidth, availableHeight);
+        if (!_customAvailable || _shellNavigation.Native) { plan = null; placement = null; }
+        _effectiveOverlay = placement;
         if (plan is null)
         {
             RestoreLegacyNavigation();
@@ -407,65 +464,100 @@ public sealed partial class ProductRoot : Grid
                 "customize" => showCustomize ? _customizeButton : null,
                 _ => null,
             };
-            _legacyNavigation.Visibility = Visibility.Collapsed;
+            _legacyNavigation!.Visibility = Visibility.Collapsed;
             _authoredNavigation = SurfaceComposer.Build(plan.Scene, Region, plan.Dock is "left" or "right" ? plan.Extent : ActualWidth);
             _navigationContainer.Children.Add(_authoredNavigation);
+            _navigationValidationPending = true;
         }
 
         var side = plan?.Dock is "left" or "right";
-        var stageAspect = (_current as HomeSurface)?.StageAspect;
-        var overlay = plan?.UsesOverlay(route) == true && _customization is null
-            && (route is not HomeRoute || stageAspect is > 0);
+        var overlay = placement.HasValue;
         foreach (var item in _navButtons) item.Button.SetArtworkContrast(overlay && route is HomeRoute);
         _vaultButton?.SetArtworkContrast(overlay && route is HomeRoute);
         _customizeButton?.SetArtworkContrast(overlay && route is HomeRoute);
         _navigatorDock = plan?.Dock ?? "top";
-        var hidden = safeRoute && _customization is null && (_focusMode || !ChromeVisible(_shellNavigation.Navigator, _navigatorEdge, _revealChrome));
+        var hidden = !NavigationScenePlan.ChromeVisible(route, _shellNavigation.Navigator, _navigatorEdge, _revealChrome, _focusMode, _customization is not null);
         _navigationContainer.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
         _navigationContainer.Height = plan is not null && !side ? plan.Extent : double.NaN;
-        _navigationContainer.Width = side ? plan!.Extent : double.NaN;
-        Grid.SetRow(_navigationContainer, plan?.Dock == "bottom" ? 3 : 0);
+        _navigationContainer.Width = placement?.Width ?? (side ? plan!.Extent : double.NaN);
+        Grid.SetRow(_navigationContainer, overlay ? 2 : plan?.Dock == "bottom" ? 3 : 0);
         Grid.SetColumn(_navigationContainer, plan?.Dock == "left" ? 0 : plan?.Dock == "right" ? 2 : 1);
         Grid.SetRowSpan(_navigationContainer, side ? 4 : 1);
-        _navigationContainer.Background = overlay ? ThemeRuntime.Current.Brush("transparent") : _legacyNavigation.Background;
-        _navigationContainer.HorizontalAlignment = overlay ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+        _navigationContainer.Background = overlay ? null : _legacyNavigation!.Background;
+        _navigationContainer.HorizontalAlignment = placement?.Width is not null ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
         _navigationContainer.VerticalAlignment = overlay ? VerticalAlignment.Top : VerticalAlignment.Stretch;
-        _navigationContainer.Margin = new Thickness(0);
-        if (overlay)
-        {
-            Grid.SetRow(_navigationContainer, 2);
-            var areaWidth = Math.Max(0, _presentationWorkspace.ActualWidth);
-            var areaHeight = Math.Max(0, _presentationWorkspace.ActualHeight);
-            if (route is HomeRoute && stageAspect is > 0)
-            {
-                var stageWidth = areaWidth > 0 && areaHeight > 0
-                    ? Math.Min(areaWidth, areaHeight * stageAspect.Value) : ActualWidth;
-                var stageHeight = stageWidth / stageAspect.Value;
-                _navigationContainer.Width = Math.Max(0, stageWidth * 0.82);
-                _navigationContainer.Margin = new Thickness(Math.Max(0, (areaWidth - stageWidth) / 2 + stageWidth * 0.025),
-                    Math.Max(0, (areaHeight - stageHeight) / 2), 0, 0);
-            }
-            else
-            {
-                _navigationContainer.HorizontalAlignment = HorizontalAlignment.Stretch;
-                _navigationContainer.Width = double.NaN;
-            }
-        }
-        if (plan is not null)
-        {
-            var compact = side || (overlay && double.IsFinite(_navigationContainer.Width)
-                ? _navigationContainer.Width < 900 : ActualWidth < 900);
-            foreach (var item in _navButtons) item.Button.SetCompact(compact);
-            _vaultButton?.SetCompact(compact);
-            _customizeButton?.SetCompact(compact);
-        }
-        else UpdateResponsiveTopBar(ActualWidth);
-        _navigationRecovery.Visibility = authored is not null && safeRoute && _customization is null && !_focusMode && !_shellNavigation.HideSwitch
+        _navigationContainer.Margin = placement is { } position ? new Thickness(position.Left, position.Top, 0, 0) : new Thickness(0);
+        var inset = hidden ? 0 : placement?.ContentInset ?? 0;
+        var contentMargin = new Thickness(0, inset, 0, 0);
+        if (_content.Margin != contentMargin) _content.Margin = contentMargin;
+        UpdateNavigationClip();
+        var allocationWidth = placement?.Width ?? (side ? plan!.Extent : ActualWidth);
+        UpdateResponsiveTopBar(allocationWidth, custom: plan is not null);
+        _navigationValidationPending |= plan is not null && !hidden;
+        _navigationRecovery!.Visibility = _customAvailable && _customization is null && !_focusMode && !_shellNavigation.HideSwitch
             ? Visibility.Visible : Visibility.Collapsed;
-        var label = _shellNavigation.Native
+        var label = plan is null
             ? UI.T("Nav.CustomNavigation", "Custom navigation") : UI.T("Nav.Recovery", "Native navigation");
-        if (!Equals(_navigationRecovery.Content, label)) _navigationRecovery.Content = label;
+        if (!Equals(_navigationRecovery!.Content, label)) _navigationRecovery.Content = label;
         UpdateBreadcrumbVisibility();
+    }
+
+    private void UpdateNavigationClip()
+    {
+        if (_authoredNavigation is null)
+        {
+            if (_navigationContainer.Clip is not null) _navigationContainer.Clip = null;
+            return;
+        }
+        if (_navigationContainer.Clip is not RectangleGeometry clip)
+            _navigationContainer.Clip = clip = new RectangleGeometry();
+        var rect = new Windows.Foundation.Rect(0, 0, _navigationContainer.ActualWidth, _navigationContainer.ActualHeight);
+        if (!clip.Rect.Equals(rect)) clip.Rect = rect;
+    }
+
+    private void QueueNavigationValidation()
+    {
+        if (!_navigationValidationPending || _navigationValidationQueued || _authoredNavigation is null
+            || _navigationContainer.Visibility != Visibility.Visible || _navigationContainer.ActualWidth <= 0 || _navigationContainer.ActualHeight <= 0) return;
+        _navigationValidationPending = false;
+        _navigationValidationQueued = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            _navigationValidationQueued = false;
+            ValidateNavigationAllocation();
+        })) _navigationValidationQueued = false;
+    }
+
+    private void ValidateNavigationAllocation()
+    {
+        if (_authoredNavigation is null || !_navigationContainer.IsLoaded || _navigationContainer.Visibility != Visibility.Visible) return;
+        var allocation = new AnimationBounds(0, 0, _navigationContainer.ActualWidth, _navigationContainer.ActualHeight);
+        var controls = new List<AnimationBounds>();
+        void Add(FrameworkElement element)
+        {
+            if (element.Visibility != Visibility.Visible || !element.IsLoaded) { controls.Add(default); return; }
+            var rect = element.TransformToVisual(_navigationContainer).TransformBounds(new Windows.Foundation.Rect(0, 0, element.ActualWidth, element.ActualHeight));
+            var bounds = new AnimationBounds(rect.X, rect.Y, rect.Width, rect.Height);
+            for (DependencyObject? parent = element; parent is not null && !ReferenceEquals(parent, _navigationContainer); parent = VisualTreeHelper.GetParent(parent))
+            {
+                if (parent is not FrameworkElement ancestor) continue;
+                if (ancestor.Visibility != Visibility.Visible || ancestor.Opacity <= 0) { bounds = default; break; }
+                if (ancestor.Clip is RectangleGeometry clip)
+                {
+                    var clipped = ancestor.TransformToVisual(_navigationContainer).TransformBounds(clip.Rect);
+                    var intersection = bounds.Intersect(new(clipped.X, clipped.Y, clipped.Width, clipped.Height));
+                    if (intersection.Width < bounds.Width - 2 || intersection.Height < bounds.Height - 2) { bounds = default; break; }
+                }
+            }
+            controls.Add(bounds);
+        }
+        foreach (var item in _navButtons) Add(item.Button);
+        if (_vaultButton is not null) Add(_vaultButton);
+        if (_authoredCustomizeVisible && _customizeButton is not null) Add(_customizeButton);
+        if (_activityPill is { Visibility: Visibility.Visible }) Add(_activityPill);
+        if (NavigationScenePlan.FitsControls(allocation, controls)) return;
+        _navigationFitRejected = true;
+        ApplyNavigationScene();
     }
 
     private FrameworkElement BuildBreadcrumb()
@@ -538,7 +630,8 @@ public sealed partial class ProductRoot : Grid
             else
             {
                 var link = UI.Button(item.Label, () => _services.Navigation.Navigate(item.Target), ButtonKind.Ghost);
-                link.SizeChanged += (_, _) => FitBreadcrumb();
+                if (link.Content is TextBlock label) { label.MaxLines = 1; label.TextWrapping = TextWrapping.NoWrap; label.TextTrimming = TextTrimming.CharacterEllipsis; }
+                link.Tip(item.Label);
                 _breadcrumb.Children.Add(link);
             }
         }
@@ -548,20 +641,26 @@ public sealed partial class ProductRoot : Grid
 
     private void UpdateBreadcrumbVisibility()
     {
-        var protectedRoute = _services.Navigation.CurrentRoute is not (HomeRoute or GalleryRoute or ProfileRoute);
-        var visible = (_breadcrumb.Children.Count > 1 || _navigationRecovery?.Visibility == Visibility.Visible)
-            && (protectedRoute || _customization is not null || !_focusMode && ChromeVisible(_shellNavigation.Breadcrumb, _breadcrumbEdge, _revealChrome));
+        var visible = BreadcrumbShouldBeVisible(_services.Navigation.CurrentRoute, _navigationRecovery?.Visibility == Visibility.Visible);
         var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (_breadcrumbHost.Visibility != visibility) _breadcrumbHost.Visibility = visibility;
         if (_breadcrumb.Visibility != visibility) _breadcrumb.Visibility = visibility;
     }
 
+    private bool BreadcrumbShouldBeVisible(AppRoute route, bool recoveryVisible) =>
+        (_breadcrumb.Children.Count > 1 || recoveryVisible)
+        && NavigationScenePlan.ChromeVisible(route, _shellNavigation.Breadcrumb, _breadcrumbEdge, _revealChrome, _focusMode, _customization is not null);
+
     private void FitBreadcrumb()
     {
-        if (_breadcrumb.ActualWidth <= 0 || _breadcrumb.Children.LastOrDefault() is not TextBlock current) return;
-        var used = _breadcrumb.Children.OfType<FrameworkElement>().Where(child => !ReferenceEquals(child, current))
-            .Sum(child => child.ActualWidth + _breadcrumb.Spacing);
-        current.MaxWidth = Math.Max(0, _breadcrumb.ActualWidth - used - 4);
+        if (_breadcrumb.ActualWidth <= 0) return;
+        var items = _breadcrumb.Children.OfType<FrameworkElement>().Where(child => child is Button || child is TextBlock { Text: not "/" }).ToArray();
+        if (items.Length == 0) return;
+        var separators = _breadcrumb.Children.OfType<TextBlock>().Where(child => child.Text == "/").Sum(child => child.ActualWidth);
+        var available = Math.Max(0, _breadcrumb.ActualWidth - separators - Math.Max(0, _breadcrumb.Children.Count - 1) * _breadcrumb.Spacing - 4);
+        var share = available / items.Length;
+        foreach (var item in items)
+            if (item.MaxWidth != share) item.MaxWidth = share;
     }
 
     private void ObserveBreadcrumbProfile()
@@ -647,7 +746,9 @@ public sealed partial class ProductRoot : Grid
             return;
         }
 
-        _activityPill.Visibility = status.HasVisibleStatus ? Visibility.Visible : Visibility.Collapsed;
+        var visibility = status.HasVisibleStatus ? Visibility.Visible : Visibility.Collapsed;
+        var visibilityChanged = _activityPill.Visibility != visibility;
+        _activityPill.Visibility = visibility;
         _activityHeadline.Text = status.Headline;
         _activityPill.Tip(status.HeadlineDetail);
         _activityProgress.IsIndeterminate = status.IsProgressIndeterminate;
@@ -659,6 +760,7 @@ public sealed partial class ProductRoot : Grid
         }
 
         _activityWasRunning = status.HasRunningWork;
+        if (visibilityChanged) { _navigationFitRejected = false; ApplyNavigationScene(); }
     }
 
     public void RefreshContextualActions() => UiDispatch.Run(UpdateContextualAction);
@@ -705,7 +807,7 @@ public sealed partial class ProductRoot : Grid
         }
     }
 
-    private void UpdateResponsiveTopBar(double width)
+    private void UpdateResponsiveTopBar(double width, bool custom = false)
     {
         if (width <= 0)
         {
@@ -727,9 +829,9 @@ public sealed partial class ProductRoot : Grid
                 _activityProgress.Width = progressWidth;
         }
 
-        foreach (var item in _navButtons) item.Button.SetCompact(width < 820);
+        foreach (var item in _navButtons) item.Button.SetCompact(width < (custom ? 900 : 820));
         _customizeButton?.SetCompact(width < 900);
-        _vaultButton?.SetCompact(width < 700);
+        _vaultButton?.SetCompact(width < (custom ? 900 : 700));
         _vaultButton?.SetSecondaryMaxWidth(width < 920 ? 82 : 150);
     }
 
@@ -772,9 +874,11 @@ public sealed partial class ProductRoot : Grid
 
     private void Show(AppRoute route)
     {
+        _navigationFitRejected = false;
+        _navigatorEdge = _breadcrumbEdge = false;
         CloseMediaViewer();
         HoverVideoCoordinator.Shared.StopAll();
-        if (_focusMode && !NavigationScenePlan.SupportsRoute(route))
+        if (_focusMode && !NavigationScenePlan.AllowsChromeHiding(route))
         {
             _focusMode = false;
             foreach (var gallery in _topLevel.Values.OfType<GallerySurface>()) gallery.RefreshCustomizeVisibility();
@@ -983,6 +1087,7 @@ public sealed partial class ProductRoot : Grid
         _customizationLayer.Children.Clear();
         _customizationLayer.Children.Add(_customization.View);
         _customizationLayer.Visibility = Visibility.Visible;
+        _navigationFitRejected = false;
         SetCustomizationChromeLocked(true);
         _customization.EditorChanged += _ => UpdateCustomizationLayout();
         _customization.ViewportChanged += UpdateCustomizationLayout;
@@ -990,6 +1095,7 @@ public sealed partial class ProductRoot : Grid
         _current?.SetPreviewSession(_customization.Session);
         _customization.PublishPreviewMedia();
         UpdateCustomizationLayout();
+        ApplyNavigationScene();
     }
 
     public void HideCustomization()
@@ -1005,6 +1111,7 @@ public sealed partial class ProductRoot : Grid
         _customization = null;
         closing?.Dispose();
         _current?.SetPreviewSession(null);
+        _navigationFitRejected = false;
         SetCustomizationChromeLocked(false);
         UpdateCustomizationLayout();
         UpdateContextualAction();
@@ -1261,7 +1368,7 @@ public sealed partial class ProductRoot : Grid
                 return true;
             }
             if (_focusMode) { ToggleFocusMode(); return true; }
-            if (NavigationScenePlan.SupportsRoute(_services.Navigation.CurrentRoute)
+            if (NavigationScenePlan.AllowsChromeHiding(_services.Navigation.CurrentRoute)
                 && (_shellNavigation.Navigator != ShellVisibility.Visible || _shellNavigation.Breadcrumb != ShellVisibility.Visible))
             {
                 _revealChrome = !_revealChrome;
@@ -1281,7 +1388,7 @@ public sealed partial class ProductRoot : Grid
         if (key != VirtualKey.F10) return false;
         if (_focusMode) { ToggleFocusMode(); return true; }
 
-        if (NavigationScenePlan.SupportsRoute(_services.Navigation.CurrentRoute)
+        if (NavigationScenePlan.AllowsChromeHiding(_services.Navigation.CurrentRoute)
             && (_navigationContainer.Visibility == Visibility.Collapsed
                 || _shellNavigation.Breadcrumb != ShellVisibility.Visible && !_revealChrome))
         {

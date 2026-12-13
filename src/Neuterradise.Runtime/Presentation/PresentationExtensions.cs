@@ -1,6 +1,7 @@
 using System.Text.Json;
 using SkiaSharp;
 using Neuterradise.App.Shell;
+using Neuterradise.App.SystemServices.Storage;
 
 namespace Neuterradise.App.Presentation;
 
@@ -91,21 +92,83 @@ public sealed record ComponentVisualStyle(SemanticIconSkin? Icon, double? IconSi
     public double? VerticalPadding { get; init; }
 }
 
+public readonly record struct NavigationOverlayPlacement(double? Width, double Left, double Top, double ContentInset = 0);
+
 public sealed record NavigationScenePlan(SurfaceNode Scene, string Dock, double Extent, bool Immersive)
 {
     public bool OverlayHome { get; init; }
     public bool OverlayGallery { get; init; }
     public bool OverlayProfile { get; init; }
+    public bool? OverlaySettings { get; init; }
+    public bool? OverlayImport { get; init; }
 
-    public static bool SupportsRoute(AppRoute route) => route is HomeRoute or GalleryRoute or ProfileRoute;
+    public static bool AllowsChromeHiding(AppRoute route) => route is HomeRoute or GalleryRoute or ProfileRoute;
+
+    // Omission preserves native navigation on the protected workspaces; false opts into docked custom navigation.
+    public bool SupportsCustomNavigator(AppRoute route) => route switch
+    {
+        SettingsRoute => OverlaySettings.HasValue,
+        ImportRoute => OverlayImport.HasValue,
+        _ => AllowsChromeHiding(route),
+    };
+
+    public NavigationScenePlan? SelectForRoute(AppRoute route, bool native, double shellWidth) =>
+        !native && SupportsCustomNavigator(route) && shellWidth >= 640 ? this : null;
+
+    public static bool ChromeVisible(AppRoute route, ShellVisibility visibility, bool edge, bool reveal, bool focus, bool customizationOpen) =>
+        !AllowsChromeHiding(route) || customizationOpen || !focus && (reveal || visibility == ShellVisibility.Visible || visibility == ShellVisibility.AutoHide && edge);
+
+    public static bool FitsControls(AnimationBounds allocation, IReadOnlyList<AnimationBounds> controls)
+    {
+        const double tolerance = 2;
+        if (!allocation.HasArea || controls.Count == 0) return false;
+        for (var index = 0; index < controls.Count; index++)
+        {
+            var control = controls[index];
+            if (!(control.Width >= 24 && control.Height >= 24
+                && control.X >= allocation.X - tolerance && control.Y >= allocation.Y - tolerance
+                && control.X + control.Width <= allocation.X + allocation.Width + tolerance
+                && control.Y + control.Height <= allocation.Y + allocation.Height + tolerance)) return false;
+            for (var other = 0; other < index; other++)
+            {
+                var overlap = control.Intersect(controls[other]);
+                if (overlap.Width > tolerance && overlap.Height > tolerance) return false;
+            }
+        }
+        return true;
+    }
+
+    public bool FitsViewport(AppRoute route, NavigationOverlayPlacement? overlay, double width, double height)
+    {
+        var side = Dock is "left" or "right";
+        var remaining = side ? width - Extent : height - Extent - (overlay?.Top ?? 0);
+        // Protected workspaces must retain enough room for their native controls and scrolling.
+        return width >= 640 && height > 0 && (side ? remaining >= 480 : remaining >= (AllowsChromeHiding(route) ? 0 : 160));
+    }
 
     public bool UsesOverlay(AppRoute route) => Dock == "top" && (route switch
     {
         HomeRoute => OverlayHome,
         GalleryRoute => OverlayGallery,
         ProfileRoute => OverlayProfile,
+        SettingsRoute => OverlaySettings == true,
+        ImportRoute => OverlayImport == true,
         _ => false,
     });
+
+    public NavigationOverlayPlacement? ResolveOverlay(AppRoute route, bool customizationOpen,
+        double? stageAspect, double areaWidth, double areaHeight, double shellWidth)
+    {
+        if (customizationOpen || !UsesOverlay(route)) return null;
+        if (route is SettingsRoute or ImportRoute) return new NavigationOverlayPlacement(null, 0, 0, Extent);
+        if (route is not HomeRoute || stageAspect is not > 0) return new NavigationOverlayPlacement(null, 0, 0);
+        var stageWidth = areaWidth > 0 && areaHeight > 0
+            ? Math.Min(areaWidth, areaHeight * stageAspect.Value) : shellWidth;
+        var stageHeight = stageWidth / stageAspect.Value;
+        return new NavigationOverlayPlacement(Math.Max(0, stageWidth * 0.82),
+            Math.Max(0, (areaWidth - stageWidth) / 2 + stageWidth * 0.025),
+            Math.Max(0, (areaHeight - stageHeight) / 2));
+    }
 }
 
 public sealed record ControlSkinPlan(double Radius, double BorderWidth, double HorizontalPadding, double VerticalPadding,
@@ -563,6 +626,8 @@ public sealed partial class PresentationCompiler
                     OverlayHome = context.Bool(nav, "overlayHome", false),
                     OverlayGallery = context.Bool(nav, "overlayGallery", false),
                     OverlayProfile = context.Bool(nav, "overlayProfile", false),
+                    OverlaySettings = ReadProtectedNavigatorOption(nav, context, "overlaySettings"),
+                    OverlayImport = ReadProtectedNavigatorOption(nav, context, "overlayImport"),
                 };
             else context.Error("navigation", "Navigation requires a scene.");
         }
@@ -573,6 +638,18 @@ public sealed partial class PresentationCompiler
             else stripeOpacity = context.Number(spec, "breadcrumbStripeOpacity", 0, 0, 0.25);
         }
         return fallback with { Families = families, Icons = icons, Navigation = navigation, BreadcrumbStripeOpacity = stripeOpacity };
+    }
+
+    private static bool? ReadProtectedNavigatorOption(JsonElement nav, SpecContext context, string name)
+    {
+        if (!nav.TryGetProperty(name, out var value)) return null;
+        if (context.ContractVersion < 5 || value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+            || nav.EnumerateObject().Count(property => property.NameEquals(name)) != 1)
+        {
+            context.Error("navigation." + name, "Expected a single Contract 5 boolean.");
+            return null;
+        }
+        return value.GetBoolean();
     }
 
     private static bool ValidIcon(string data)
@@ -599,6 +676,29 @@ public sealed partial class PresentationCompiler
             if (!fields.Contains(property.Name, StringComparer.Ordinal) || !seen.Add(property.Name))
                 context.Error(name, $"Unsupported or duplicate property '{property.Name}'.");
         return value;
+    }
+
+    private static IReadOnlyDictionary<string, Neuterradise.App.Design.MediaLayouts.MediaActionPresentationPlan>? ReadMediaActions(JsonElement spec, SpecContext context)
+    {
+        if (Contract5Object(spec, context, "mediaActions", "info", "open", "favorite") is not { } values) return null;
+        var result = new Dictionary<string, Neuterradise.App.Design.MediaLayouts.MediaActionPresentationPlan>(StringComparer.Ordinal);
+        foreach (var property in values.EnumerateObject())
+        {
+            if (Contract5Object(values, context, property.Name, "visible", "x", "y", "size", "background", "opacity", "radius") is not { } value) continue;
+            if (value.TryGetProperty("visible", out var visible) && visible.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                context.Error("mediaActions." + property.Name + ".visible", "Expected a boolean.");
+            double? Number(string name, double fallback, double min, double max) => value.TryGetProperty(name, out _)
+                ? context.Number(value, name, fallback, min, max) : null;
+            var x = Number("x", 0, 0, 1);
+            var y = Number("y", 0, 0, 1);
+            if (x.HasValue != y.HasValue) context.Error("mediaActions." + property.Name, "Position requires both x and y.");
+            var background = value.TryGetProperty("background", out var color)
+                ? color.ValueKind == JsonValueKind.String && color.GetString() == "transparent" ? "#00000000"
+                    : context.Color(value, "background", "token:mediaOverlay") : null;
+            result[property.Name] = new(context.Bool(value, "visible", true), x, y,
+                Number("size", 28, 16, 40), background, Number("opacity", 1, 0, 1), Number("radius", 6, 0, 20));
+        }
+        return result.Count == 0 ? null : result;
     }
 
     private static IReadOnlyDictionary<string, DropdownPresentationPlan>? ReadDropdowns(JsonElement spec, SpecContext context, string[] keys)

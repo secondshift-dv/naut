@@ -2261,9 +2261,17 @@
     <sys:String x:Key="Settings.Navigation.Visible">表示</sys:String>
     <sys:String x:Key="Settings.Navigation.AutoHide">自動非表示</sys:String>
     <sys:String x:Key="Settings.Navigation.Hidden">非表示</sys:String>
-    <sys:String x:Key="Settings.Navigation.Recovery">自動非表示ではポインターをドックの端に移動します。F10で非表示のナビゲーションを表示し、Escapeで一時的な表示を切り替えます。設定とインポートでは標準ナビゲーションを利用できます。 Ctrl + , で設定を開きます。</sys:String>
+    <sys:String x:Key="Settings.Navigation.Recovery">自動非表示ではポインターをドックの端に移動します。F10で非表示のナビゲーションを表示し、Escapeで一時的な表示を切り替えます。設定とインポートではナビゲーションが常に表示され、カスタムナビゲーションが有効な場合はF10で標準ナビゲーションに戻せます。Ctrl + , で設定を開きます。</sys:String>
     <sys:String x:Key="Customize.ProfileLayout.PreserveComposition">構成を維持</sys:String>
     <sys:String x:Key="Settings.Appearance.CustomizeButtons">カスタマイズボタン</sys:String>
+    <sys:String x:Key="Settings.Appearance.Presets">プリセット</sys:String>
+    <sys:String x:Key="Settings.Appearance.VisualStyle">外観スタイル</sys:String>
+    <sys:String x:Key="Settings.Appearance.Buttons">ボタン</sys:String>
+    <sys:String x:Key="Settings.Appearance.ButtonsGeneral">一般</sys:String>
+    <sys:String x:Key="Settings.Appearance.PackOverrides">パック別設定</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.FollowPack">パックの既定値</sys:String>
+    <sys:String x:Key="Settings.Interaction.Reset">ショートカットとアニメーションをリセット</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.Help">パックの既定値はパックの表示設定に従います。非表示にすると全プロフィールでボタンを隠します。スペースが狭い場合は右クリックから操作でき、ダブルクリックで表示をリセットできます。</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Show">カスタマイズボタンを表示</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Help">ボタンが非表示でも、画面やカードを右クリックしてカスタマイズできます。</sys:String>
     <sys:String x:Key="Gallery.OpenProfile">Profile を開く</sys:String>
@@ -2328,7 +2336,7 @@
     <sys:String x:Key="Interaction.WorkspaceCollector">コレクター</sys:String>
     <sys:String x:Key="Interaction.WorkspaceCustom">カスタム</sys:String>
     <sys:String x:Key="Interaction.WorkspaceDefault">既定</sys:String>
-    <sys:String x:Key="Interaction.WorkspaceHelp">ワークスペースプリセットはプレゼンテーションパックを変更せずにナビゲーション、ページサイズ、操作項目を変更します。</sys:String>
+    <sys:String x:Key="Interaction.WorkspaceHelp">ワークスペースプリセットはプレゼンテーションパックを変更せずにナビゲーション、ページサイズ、操作項目を変更します。 3Dフィギュアのボタン設定は独立しています。</sys:String>
     <sys:String x:Key="Interaction.WorkspaceMinimal">ミニマル</sys:String>
     <sys:String x:Key="Interaction.WorkspacePageSize">ギャラリーのページサイズ</sys:String>
     <sys:String x:Key="Interaction.AllMedia">すべてのメディア</sys:String>

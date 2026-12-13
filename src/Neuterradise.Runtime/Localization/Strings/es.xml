@@ -2261,9 +2261,17 @@
     <sys:String x:Key="Settings.Navigation.Visible">Visible</sys:String>
     <sys:String x:Key="Settings.Navigation.AutoHide">Ocultar automáticamente</sys:String>
     <sys:String x:Key="Settings.Navigation.Hidden">Oculto</sys:String>
-    <sys:String x:Key="Settings.Navigation.Recovery">Mueve el puntero al borde de anclaje para mostrar la navegación automática. F10 muestra la navegación oculta; Escape alterna la visibilidad temporal. Ajustes e Importación conservan la navegación nativa. Ctrl + , abre Ajustes.</sys:String>
+    <sys:String x:Key="Settings.Navigation.Recovery">Mueve el puntero al borde de anclaje para mostrar la navegación automática. F10 muestra la navegación oculta; Escape alterna la visibilidad temporal. En Ajustes e Importación la navegación siempre permanece visible; F10 restaura la navegación nativa cuando la personalizada está activa. Ctrl + , abre Ajustes.</sys:String>
     <sys:String x:Key="Customize.ProfileLayout.PreserveComposition">Mantener la composición</sys:String>
     <sys:String x:Key="Settings.Appearance.CustomizeButtons">Botones de personalización</sys:String>
+    <sys:String x:Key="Settings.Appearance.Presets">Preajustes</sys:String>
+    <sys:String x:Key="Settings.Appearance.VisualStyle">Estilo visual</sys:String>
+    <sys:String x:Key="Settings.Appearance.Buttons">Botones</sys:String>
+    <sys:String x:Key="Settings.Appearance.ButtonsGeneral">General</sys:String>
+    <sys:String x:Key="Settings.Appearance.PackOverrides">Excepciones por pack</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.FollowPack">Predeterminado del pack</sys:String>
+    <sys:String x:Key="Settings.Interaction.Reset">Restablecer atajos y animación</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.Help">Predeterminado del pack respeta su visibilidad. Oculto esconde el botón en todos los perfiles. Si falta espacio, las acciones quedan en el menú contextual. Haz clic derecho para acceder a ellas y doble clic para restablecer la vista.</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Show">Mostrar botones de personalización</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Help">Haz clic derecho en una superficie o tarjeta para personalizarla aunque los botones estén ocultos.</sys:String>
     <sys:String x:Key="Gallery.OpenProfile">Abrir Profile</sys:String>
@@ -2328,7 +2336,7 @@
     <sys:String x:Key="Interaction.WorkspaceCollector">Coleccionista</sys:String>
     <sys:String x:Key="Interaction.WorkspaceCustom">Personalizado</sys:String>
     <sys:String x:Key="Interaction.WorkspaceDefault">Predeterminado</sys:String>
-    <sys:String x:Key="Interaction.WorkspaceHelp">Los ajustes del espacio de trabajo cambian la navegación, el tamaño de página y los controles sin cambiar los paquetes de presentación.</sys:String>
+    <sys:String x:Key="Interaction.WorkspaceHelp">Los ajustes del espacio de trabajo cambian la navegación, el tamaño de página y los controles sin cambiar los paquetes de presentación. Los botones de figura 3D se configuran por separado.</sys:String>
     <sys:String x:Key="Interaction.WorkspaceMinimal">Minimalista</sys:String>
     <sys:String x:Key="Interaction.WorkspacePageSize">Tamaño de página de la galería</sys:String>
     <sys:String x:Key="Interaction.AllMedia">Todos los medios</sys:String>

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Neuterradise.App.Design.MediaLayouts;
@@ -47,6 +48,8 @@ public sealed class MediaCardView : Grid, IDisposable
     private readonly IconView _liveHeart = new("icon.profile.favorite", 14, "onMediaPrimary");
     private readonly LiveHeartOverlay _hearts = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
     private bool _live;
+    private MediaActionPanel? _positionedActions;
+    private IReadOnlyDictionary<string, MediaActionPresentationPlan>? _appliedActions;
     private readonly ScaleTransform _scale = new();
     private readonly Action<MediaGridCardViewModel>? _onFavorite;
     private readonly Action<MediaGridCardViewModel>? _onOpen;
@@ -113,11 +116,12 @@ public sealed class MediaCardView : Grid, IDisposable
         _badges.HorizontalAlignment = HorizontalAlignment.Right;
         _badges.VerticalAlignment = VerticalAlignment.Top;
 
-        _favorite = UI.IconButton("icon.action.favorite", UI.T("Card.Favorite", "Favorite"), null, 26);
+        _favorite = UI.IconButton("icon.action.favorite", UI.T("Card.Favorite", "Favorite"), null, 26,
+            afterTheme: control => ApplyActionStyle((Button)control, "favorite"), restingOpacity: () => ActionOpacity("favorite"));
         _favorite.HorizontalAlignment = HorizontalAlignment.Left;
         _favorite.VerticalAlignment = VerticalAlignment.Top;
         _favorite.Margin = new Thickness(6);
-        _favorite.IsHitTestVisible = onFavorite is not null;
+        _favorite.IsHitTestVisible = _favorite.IsTabStop = onFavorite is not null;
         _favorite.PointerPressed += (_, e) => e.Handled = true;
         _favorite.Click += (_, _) =>
         {
@@ -128,8 +132,9 @@ public sealed class MediaCardView : Grid, IDisposable
         };
         _mediaHost.Children.Add(_favorite);
 
-        var inspect = _inspect = UI.IconButton("icon.status.info", UI.T("Inspector.Title", "Media info"), null, 28);
-        inspect.IsHitTestVisible = onInspect is not null;
+        var inspect = _inspect = UI.IconButton("icon.status.info", UI.T("Inspector.Title", "Media info"), null, 28,
+            afterTheme: control => ApplyActionStyle((Button)control, "info"), restingOpacity: () => ActionOpacity("info"));
+        inspect.IsHitTestVisible = inspect.IsTabStop = onInspect is not null;
         inspect.PointerPressed += (_, e) => e.Handled = true;
         inspect.Click += (_, _) =>
         {
@@ -139,8 +144,9 @@ public sealed class MediaCardView : Grid, IDisposable
             }
         };
 
-        var open = _open = UI.IconButton("icon.action.open", UI.T("Inspector.Open", "Open with default app"), null, 28);
-        open.IsHitTestVisible = onOpen is not null;
+        var open = _open = UI.IconButton("icon.action.open", UI.T("Inspector.Open", "Open with default app"), null, 28,
+            afterTheme: control => ApplyActionStyle((Button)control, "open"), restingOpacity: () => ActionOpacity("open"));
+        open.IsHitTestVisible = open.IsTabStop = onOpen is not null;
         open.PointerPressed += (_, e) => e.Handled = true;
         open.Click += (_, _) =>
         {
@@ -202,6 +208,8 @@ public sealed class MediaCardView : Grid, IDisposable
         PointerExited += OnPointerExited;
         PointerPressed += OnPointerPressed;
 
+        SizeChanged += (_, _) => RefreshActionBounds();
+        _mediaHost.SizeChanged += (_, _) => RefreshActionBounds();
         ApplyLayout(layout);
     }
 
@@ -213,6 +221,10 @@ public sealed class MediaCardView : Grid, IDisposable
         MaxHeight = layout.CardHeight;
         if (_layout.Aperture != layout.Aperture || _layout.Fit != layout.Fit)
             HoverVideoCoordinator.Shared.Release(_playbackHost);
+        var actionStylesChanged = !ReferenceEquals(_appliedActions, layout.MediaActions)
+            || !ReferenceEquals(_layout.Visuals, layout.Visuals) || _layout.MetadataPlacement != layout.MetadataPlacement
+            || _layout.CardWidth != layout.CardWidth || _layout.CardHeight != layout.CardHeight
+            || _layout.MediaWidthFraction != layout.MediaWidthFraction || _layout.ShowDecorativeHeart != layout.ShowDecorativeHeart;
         _layout = layout;
         var theme = ThemeRuntime.Current;
         var side = layout.MetadataPlacement == MediaMetadataPlacement.Side;
@@ -227,12 +239,14 @@ public sealed class MediaCardView : Grid, IDisposable
         Grid.SetColumn(_frame, 0);
         Grid.SetColumnSpan(_frame, side ? 1 : 2);
         ConfigureMetadata(layout.MetadataPlacement);
-        ConfigureLiveChrome(layout.MetadataPlacement == MediaMetadataPlacement.LiveOverlay);
+        ConfigureLiveChrome(layout.MetadataPlacement == MediaMetadataPlacement.LiveOverlay,
+            !ReferenceEquals(_appliedActions, layout.MediaActions));
         ApplyArtworkOverlay(layout);
         _hearts.ShowDecorativeHeart = layout.ShowDecorativeHeart;
         _hearts.ShowScrim = layout.LiveMetadata?.Scrim ?? true;
         _liveHeart.Visibility = _live && layout.ShowDecorativeHeart ? Visibility.Visible : Visibility.Collapsed;
         ApplyControlVisuals(layout.Visuals);
+        if (actionStylesChanged) RefreshActionBounds();
         _selectionOutline.CornerRadius = new CornerRadius(_live ? 0 : Math.Max(0, layout.FrameRadius - layout.FrameThickness));
 
         var below = layout.MetadataPlacement == MediaMetadataPlacement.Below;
@@ -309,42 +323,220 @@ public sealed class MediaCardView : Grid, IDisposable
         _appliedVisuals = visuals;
     }
 
-    private void ConfigureLiveChrome(bool live)
+    private IEnumerable<(Button Button, string Id)> ActionButtons()
     {
-        if (_live == live) return;
+        yield return (_inspect, "info");
+        yield return (_open, "open");
+        yield return (_favorite, "favorite");
+    }
+
+    private MediaActionPresentationPlan? ActionPlan(string id) => _layout.MediaActions?.GetValueOrDefault(id);
+
+    private double ActionOpacity(string id) => ActionPlan(id)?.Opacity
+        ?? (id == "favorite" && _card is { IsFavorite: false } ? 0.72 : 1);
+
+    private void ApplyActionStyle(Button button, string id)
+    {
+        if (_layout.MediaActions is null) return;
+        var plan = ActionPlan(id);
+        var theme = ThemeRuntime.Current;
+        var background = plan?.Background;
+        if (background is not null)
+        {
+            var brush = theme.ScopedBrush(button, background);
+            button.Background = brush;
+            foreach (var key in new[] { "ButtonBackground", "ButtonBackgroundPointerOver", "ButtonBackgroundPressed", "ButtonBackgroundDisabled" })
+                button.Resources[key] = brush;
+            button.BorderBrush = theme.Brush("transparent");
+            button.BorderThickness = new Thickness(0);
+            foreach (var key in new[] { "ButtonBorderBrush", "ButtonBorderBrushPointerOver", "ButtonBorderBrushPressed", "ButtonBorderBrushDisabled" })
+                button.Resources[key] = button.BorderBrush;
+        }
+        if (plan?.Radius is { } radius) button.CornerRadius = new CornerRadius(radius);
+        ApplyActionBounds(button, id);
+        button.Opacity = ActionOpacity(id);
+    }
+
+    private bool ActionAvailable(string id) => id switch
+    {
+        "info" => _onInspect is not null, "open" => _onOpen is not null, _ => _onFavorite is not null,
+    };
+
+    private void RefreshActionBounds()
+    {
+        if (_layout.MediaActions is null) return;
+        foreach (var (button, id) in ActionButtons()) ApplyActionBounds(button, id);
+    }
+
+    private void ApplyActionBounds(Button button, string id)
+    {
+        if (_layout.MediaActions is null) return;
+        var plan = ActionPlan(id);
+        var theme = ThemeRuntime.Current;
+        var themeSize = theme.ControlFamily("icon-button").IconButtonSize;
+        var width = ActualWidth > 0 ? ActualWidth : _layout.CardWidth;
+        var height = ActualHeight > 0 ? ActualHeight : _layout.CardHeight;
+        var size = _layout.GetMediaActionSize(id, themeSize, width, height,
+            _mediaHost.ActualWidth > 0 ? _mediaHost.ActualWidth : null, _mediaHost.ActualHeight > 0 ? _mediaHost.ActualHeight : null);
+        if (button.MinWidth != 0) button.MinWidth = 0;
+        if (button.MinHeight != 0) button.MinHeight = 0;
+        if (button.Width != size) button.Width = size;
+        if (button.Height != size) button.Height = size;
+        var scene = theme.SceneButtonFor(button);
+        var horizontal = plan?.Size is not null ? 0 : Math.Min(scene?.HorizontalPadding ?? 0, size / 4);
+        var vertical = plan?.Size is not null ? 0 : Math.Min(scene?.VerticalPadding ?? 0, size / 4);
+        var padding = new Thickness(horizontal, vertical, horizontal, vertical);
+        if (button.Padding != padding) button.Padding = padding;
+        if (button.Content is IconView icon)
+        {
+            var fallback = plan?.Size is { } authoredSize ? Math.Round(authoredSize * 0.5)
+                : themeSize is { } nativeSize ? Math.Round(nativeSize * 0.5) : id == "favorite" ? 13 : 14;
+            var available = size - Math.Max(horizontal * 2 + button.BorderThickness.Left + button.BorderThickness.Right,
+                vertical * 2 + button.BorderThickness.Top + button.BorderThickness.Bottom);
+            var iconSize = Math.Max(0, Math.Min(available, _layout.Visuals?.GetValueOrDefault(id)?.IconSize ?? fallback));
+            if (icon.Width != iconSize) icon.Width = iconSize;
+            if (icon.Height != iconSize) icon.Height = iconSize;
+        }
+        var visibility = size > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var interactive = size > 0 && ActionAvailable(id);
+        if (button.Visibility != visibility) button.Visibility = visibility;
+        if (button.IsHitTestVisible != interactive) button.IsHitTestVisible = interactive;
+        if (button.IsTabStop != interactive) button.IsTabStop = interactive;
+    }
+
+    private void ConfigureLiveChrome(bool live, bool actionsChanged)
+    {
+        if (_live == live && !actionsChanged) return;
         _live = live;
         _hearts.Visibility = _liveFooter.Visibility = _liveFavoriteRail.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
-        if (live)
+
+        foreach (var (button, id) in ActionButtons())
         {
-            _actions.Children.Remove(_inspect);
-            _actions.Children.Remove(_open);
-            _mediaHost.Children.Remove(_favorite);
-            _liveFavoriteRail.Children.Add(_favorite);
-            _liveFooter.Children.Add(_inspect.At(0, 1));
-            _mediaHost.Children.Add(_open);
-            _open.HorizontalAlignment = HorizontalAlignment.Left;
-            _open.VerticalAlignment = VerticalAlignment.Top;
-            _open.Margin = new Thickness(4);
-            _favorite.Margin = new Thickness(0);
-            _inspect.Width = _inspect.Height = 24;
-            _inspect.Margin = new Thickness(0);
-            _inspect.VerticalAlignment = VerticalAlignment.Center;
-            _actions.Visibility = Visibility.Collapsed;
-            _controlRail.Margin = new Thickness(4, 34, 4, 0);
+            _positionedActions?.Remove(button);
+            _actions.Children.Remove(button);
+            _liveFavoriteRail.Children.Remove(button);
+            _liveFooter.Children.Remove(button);
+            _mediaHost.Children.Remove(button);
+            button.Margin = new Thickness(0);
+            button.HorizontalAlignment = id == "favorite" ? HorizontalAlignment.Left : HorizontalAlignment.Stretch;
+            button.VerticalAlignment = id == "favorite" ? VerticalAlignment.Top : VerticalAlignment.Stretch;
+            Grid.SetRow(button, 0);
+            Grid.SetColumn(button, 0);
         }
-        else
+        if (_positionedActions is not null) Children.Remove(_positionedActions);
+
+        var theme = ThemeRuntime.Current;
+        foreach (var (button, id) in ActionButtons())
         {
-            _liveFavoriteRail.Children.Remove(_favorite);
-            _liveFooter.Children.Remove(_inspect);
-            _mediaHost.Children.Remove(_open);
-            _actions.Children.Add(_inspect);
-            _actions.Children.Add(_open);
-            _mediaHost.Children.Insert(_mediaHost.Children.IndexOf(_selectionOutline), _favorite);
-            _favorite.Margin = new Thickness(6);
-            _open.Margin = new Thickness(0);
-            _inspect.Width = _inspect.Height = 28;
-            _actions.Visibility = _onInspect is null && _onOpen is null ? Visibility.Collapsed : Visibility.Visible;
-            _controlRail.Margin = new Thickness(6);
+            var plan = ActionPlan(id);
+            if (id == "info" && _layout.MediaActions is null) button.Width = button.Height = live ? 24 : 28;
+            var available = ActionAvailable(id);
+            var visible = plan?.IsVisible ?? true;
+            button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            button.IsHitTestVisible = available && visible;
+            button.IsTabStop = available && visible;
+            button.Opacity = ActionOpacity(id);
+
+            if (plan is { HasPosition: true })
+            {
+                if (visible)
+                {
+                    button.HorizontalAlignment = HorizontalAlignment.Stretch;
+                    button.VerticalAlignment = VerticalAlignment.Stretch;
+                    (_positionedActions ??= new()).Add(button, plan);
+                }
+                continue;
+            }
+            if (id == "favorite")
+            {
+                if (live) _liveFavoriteRail.Children.Add(button);
+                else
+                {
+                    button.Margin = new Thickness(6);
+                    _mediaHost.Children.Insert(_mediaHost.Children.IndexOf(_selectionOutline), button);
+                }
+            }
+            else if (!live)
+            {
+                button.HorizontalAlignment = HorizontalAlignment.Stretch;
+                button.VerticalAlignment = VerticalAlignment.Stretch;
+                _actions.Children.Add(button);
+            }
+            else if (id == "info")
+            {
+                button.VerticalAlignment = VerticalAlignment.Center;
+                _liveFooter.Children.Add(button.At(0, 1));
+            }
+            else
+            {
+                button.HorizontalAlignment = HorizontalAlignment.Left;
+                button.VerticalAlignment = VerticalAlignment.Top;
+                button.Margin = new Thickness(4);
+                _mediaHost.Children.Add(button);
+            }
+        }
+        _actions.Visibility = !live && (_layout.MediaActions is not null
+            ? new[] { "info", "open" }.Any(id => ActionPlan(id)?.HasPosition != true && ActionPlan(id)?.IsVisible != false)
+            : _onInspect is not null || _onOpen is not null) ? Visibility.Visible : Visibility.Collapsed;
+        _controlRail.Margin = live ? new Thickness(4, 34, 4, 0) : new Thickness(6);
+        if (_positionedActions is { Children.Count: > 0 })
+        {
+            Grid.SetRowSpan(_positionedActions, 2);
+            Grid.SetColumnSpan(_positionedActions, 2);
+            Children.Add(_positionedActions);
+        }
+        if (_appliedActions is not null || _layout.MediaActions is not null)
+        {
+            foreach (var (button, id) in ActionButtons())
+            {
+                button.ClearValue(MinWidthProperty);
+                button.ClearValue(MinHeightProperty);
+                theme.RefreshRegisteredControl(button);
+                if (_layout.MediaActions is null && id == "info") button.Width = button.Height = live ? 24 : 28;
+            }
+        }
+        _appliedActions = _layout.MediaActions;
+    }
+
+    private sealed class MediaActionPanel : Panel
+    {
+        private readonly Dictionary<Button, (MediaActionPresentationPlan Plan, Viewbox Host)> _plans = [];
+
+        public void Add(Button button, MediaActionPresentationPlan plan)
+        {
+            var host = new Viewbox { Child = button, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
+            _plans.Add(button, (plan, host));
+            Children.Add(host);
+        }
+
+        public void Remove(Button button)
+        {
+            if (!_plans.Remove(button, out var entry)) return;
+            entry.Host.Child = null;
+            Children.Remove(entry.Host);
+        }
+
+        protected override Windows.Foundation.Size MeasureOverride(Windows.Foundation.Size availableSize)
+        {
+            foreach (var (button, (plan, host)) in _plans)
+            {
+                var size = button.Width;
+                var width = double.IsFinite(availableSize.Width) ? availableSize.Width : size;
+                var height = double.IsFinite(availableSize.Height) ? availableSize.Height : size;
+                var bounds = plan.Bounds(width, height, size);
+                host.Measure(new Windows.Foundation.Size(bounds.Width, bounds.Height));
+            }
+            return new Windows.Foundation.Size(0, 0);
+        }
+
+        protected override Windows.Foundation.Size ArrangeOverride(Windows.Foundation.Size finalSize)
+        {
+            foreach (var (button, (plan, host)) in _plans)
+            {
+                var bounds = plan.Bounds(finalSize.Width, finalSize.Height, button.Width);
+                host.Arrange(new Windows.Foundation.Rect(bounds.X, bounds.Y, bounds.Width, bounds.Height));
+            }
+            return finalSize;
         }
     }
 
@@ -366,6 +558,11 @@ public sealed class MediaCardView : Grid, IDisposable
             Grid.SetRow(_metadata, placement == MediaMetadataPlacement.Below ? 1 : 0);
             Grid.SetColumn(_metadata, placement == MediaMetadataPlacement.Side ? 1 : 0);
             Grid.SetColumnSpan(_metadata, placement == MediaMetadataPlacement.Below ? 2 : 1);
+            if (_positionedActions is not null && Children.Contains(_positionedActions))
+            {
+                Children.Remove(_positionedActions);
+                Children.Add(_positionedActions);
+            }
             _metadata.HorizontalAlignment = HorizontalAlignment.Stretch;
             _metadata.VerticalAlignment = overlay ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
         }
@@ -423,6 +620,12 @@ public sealed class MediaCardView : Grid, IDisposable
         }
 
         _observer = null;
+        foreach (var line in _metadataLines)
+        {
+            if (line.Inlines.Count > 1) line.Inlines.Clear();
+            line.Text = string.Empty;
+        }
+        _liveTitle.Text = string.Empty;
         _image.Source = null;
         _card = null;
         DataContext = null;
@@ -472,7 +675,7 @@ public sealed class MediaCardView : Grid, IDisposable
             icon.ColorToken = card.IsFavorite ? "#FF9A45" : "onMediaSecondary";
             icon.Selected = card.IsFavorite;
         }
-        _favorite.Opacity = card.IsFavorite ? 1 : 0.72;
+        _favorite.Opacity = ActionOpacity("favorite");
         if (_live)
         {
             _liveHeart.Filled = card.IsFavorite;
@@ -494,27 +697,50 @@ public sealed class MediaCardView : Grid, IDisposable
             _liveTitle.Text = card.DisplayFileName ?? string.Empty;
             _liveTitle.Tip(_liveTitle.Text);
             var live = _layout.LiveMetadata;
-            var details = new List<(string Text, string? Color)>(3);
-            string Label(string key, string value) => live?.Labels == true ? key + ": " + value : value;
+            var details = new List<(string Label, string Value, string? LabelColor, string? ValueColor)>(3);
             if (_layout.MetadataFields.Contains("dimensions") && card.PixelWidth is > 0 && card.PixelHeight is > 0)
-                details.Add((Label(UI.T("Inspector.Dimensions", "Dimensions"), $"{card.PixelWidth} \u00D7 {card.PixelHeight}"), live?.DimensionsColor));
+                details.Add((UI.T("Inspector.Dimensions", "Dimensions"), $"{card.PixelWidth} \u00D7 {card.PixelHeight}", live?.DimensionsColor, live?.DimensionsValueColor));
             if (_layout.MetadataFields.Contains("duration") && card.IsVideo && !string.IsNullOrWhiteSpace(card.FormattedDuration))
-                details.Add((Label(UI.T("Inspector.Duration", "Duration"), card.FormattedDuration), live?.DurationColor));
+                details.Add((UI.T("Inspector.Duration", "Duration"), card.FormattedDuration, live?.DurationColor, live?.DurationValueColor));
             if (_layout.MetadataFields.Contains("type"))
-                details.Add((Label(UI.T("Inspector.Type", "Type"), MediaSurfaceText.Type(card.MediaType)), live?.TypeColor));
+                details.Add((UI.T("Inspector.Type", "Type"), MediaSurfaceText.Type(card.MediaType), live?.TypeColor, live?.TypeValueColor));
             var style = _layout.Visuals?.GetValueOrDefault("metadata");
+            var theme = ThemeRuntime.Current;
             for (var i = 0; i < lines.Length; i++)
             {
+                var line = lines[i];
                 var visible = i < details.Count;
-                lines[i].Text = visible ? details[i].Text : string.Empty;
-                lines[i].Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-                ThemeRuntime.Current.ApplyType(lines[i], i == 0 ? "caption" : "micro",
-                    (visible ? details[i].Color : null) ?? style?.TextColor ?? "onMediaPrimary",
-                    style?.TextSize, style?.TextWeight, style?.FontRole);
+                var detail = visible ? details[i] : default;
+                var labelColor = detail.LabelColor ?? style?.TextColor ?? "onMediaPrimary";
+                var valueColor = detail.ValueColor ?? labelColor;
+                line.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                if (!visible || live?.Labels != true || detail.ValueColor is null)
+                {
+                    if (line.Inlines.Count > 1) line.Inlines.Clear();
+                    line.Text = !visible ? string.Empty : live?.Labels == true ? detail.Label + ": " + detail.Value : detail.Value;
+                }
+                else
+                {
+                    if (line.Inlines.Count != 2)
+                    {
+                        line.Inlines.Clear();
+                        line.Inlines.Add(new Run());
+                        line.Inlines.Add(new Run());
+                    }
+                    ((Run)line.Inlines[0]).Text = detail.Label + ": ";
+                    var value = (Run)line.Inlines[1];
+                    value.Text = detail.Value;
+                }
+                theme.ApplyType(line, i == 0 ? "caption" : "micro",
+                    live?.Labels == true ? labelColor : valueColor,
+                    style?.TextSize, style?.TextWeight, style?.FontRole,
+                    visible && live?.Labels == true ? detail.ValueColor : null);
             }
             return;
         }
 
+        foreach (var line in lines)
+            if (line.Inlines.Count > 1) line.Inlines.Clear();
         lines[0].Text = _layout.MetadataFields.Contains("name")
             ? card.DisplayFileName ?? string.Empty
             : string.Empty;

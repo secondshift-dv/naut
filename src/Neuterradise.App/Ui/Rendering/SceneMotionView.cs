@@ -8,13 +8,13 @@ using Windows.Foundation;
 
 namespace Neuterradise.App.Ui;
 
-internal sealed class SceneMotionView : Grid
+internal sealed class SceneMotionView : Grid, ISceneMotionHost
 {
     private readonly FrameworkElement _visual;
     private readonly SceneMotionPlan _plan;
     private readonly double _opacity;
     private readonly CompositeTransform _transform = new();
-    private ScrollViewer? _viewport;
+    private readonly AnimationViewport _viewport;
     private bool _loaded;
     private bool _running;
     private bool _completed;
@@ -26,6 +26,7 @@ internal sealed class SceneMotionView : Grid
         _visual = visual;
         _plan = plan;
         _opacity = opacity;
+        _viewport = new(this, RefreshActivity);
         IsHitTestVisible = false;
         visual.RenderTransformOrigin = new Point(0.5, 0.5);
         visual.RenderTransform = _transform;
@@ -34,13 +35,7 @@ internal sealed class SceneMotionView : Grid
         {
             if (_loaded) return;
             _loaded = true;
-            for (var parent = VisualTreeHelper.GetParent(this); parent is not null; parent = VisualTreeHelper.GetParent(parent))
-                if (parent is ScrollViewer scroll)
-                {
-                    _viewport = scroll;
-                    scroll.ViewChanged += OnViewportChanged;
-                    break;
-                }
+            _viewport.Attach();
             ResourceGovernor.Shared.Changed += OnChanged;
             ReducedMotionAuthority.Changed += OnChanged;
             RefreshActivity();
@@ -51,8 +46,7 @@ internal sealed class SceneMotionView : Grid
             _loaded = false;
             ResourceGovernor.Shared.Changed -= OnChanged;
             ReducedMotionAuthority.Changed -= OnChanged;
-            if (_viewport is not null) _viewport.ViewChanged -= OnViewportChanged;
-            _viewport = null;
+            _viewport.Detach();
             PresentationVisualScheduler.SetSceneActive(this, false);
             Stop(reset: true);
         };
@@ -60,13 +54,11 @@ internal sealed class SceneMotionView : Grid
     }
 
     private void OnChanged(object? sender, EventArgs args) => UiDispatch.Run(RefreshActivity);
-    private void OnViewportChanged(object? sender, ScrollViewerViewChangedEventArgs args) => RefreshActivity();
 
     internal void RefreshActivity()
     {
         var governor = ResourceGovernor.Shared;
-        if (!_loaded || ReducedMotionAuthority.IsReduced || governor.Tier != PresentationTier.Full
-            || governor.IsMemoryPressure || governor.IsScrolling || !InViewport())
+        if (!_loaded || ReducedMotionAuthority.IsReduced || governor.SceneMotionLimit == 0 || !_viewport.IsVisible())
         {
             PresentationVisualScheduler.SetSceneActive(this, false);
             Stop(reset: true);
@@ -75,7 +67,7 @@ internal sealed class SceneMotionView : Grid
         if (!_completed) PresentationVisualScheduler.SetSceneActive(this, true);
     }
 
-    internal void ApplyAdmission(bool admitted)
+    public void ApplyAdmission(bool admitted)
     {
         if (!admitted)
         {
@@ -85,33 +77,20 @@ internal sealed class SceneMotionView : Grid
         if (_running || _completed) return;
         _running = true;
         _started = Environment.TickCount64;
-        _lastFrame = _started - 33;
+        _lastFrame = _started - 66;
         PresentationVisualScheduler.StartClock(OnFrame);
         OnFrame(_started);
     }
 
-    private bool InViewport()
-    {
-        if (ActualWidth <= 0 || ActualHeight <= 0 || !PresentationEffects.IsTreeActive(this)) return false;
-        for (DependencyObject? current = this; current is FrameworkElement element; current = VisualTreeHelper.GetParent(current))
-            if (element.Visibility != Visibility.Visible || element.Opacity <= 0) return false;
-        if (_viewport is null) return true;
-        try
-        {
-            var bounds = TransformToVisual(_viewport).TransformBounds(new Rect(0, 0, ActualWidth, ActualHeight));
-            return bounds.Bottom > 0 && bounds.Right > 0 && bounds.X < _viewport.ActualWidth && bounds.Y < _viewport.ActualHeight;
-        }
-        catch (InvalidOperationException) { return false; }
-    }
-
     private void Stop(bool reset)
     {
+        var needsReset = _running || _completed;
         if (_running)
         {
             _running = false;
             PresentationVisualScheduler.StopClock(OnFrame);
         }
-        if (!reset) return;
+        if (!reset || !needsReset) return;
         _completed = false;
         _transform.TranslateX = _transform.TranslateY = _transform.Rotation = 0;
         _transform.ScaleX = _transform.ScaleY = 1;
@@ -120,7 +99,8 @@ internal sealed class SceneMotionView : Grid
 
     private void OnFrame(long now)
     {
-        if (!_running || now - _lastFrame < 33) return;
+        var interval = ResourceGovernor.Shared.IsPresentationConstrained ? 66 : 33;
+        if (!_running || now - _lastFrame < interval) return;
         _lastFrame = now;
         var elapsed = (now - _started) / (_plan.Seconds * 1000);
         var t = _plan.Loop ? elapsed % 1 : Math.Min(1, elapsed);

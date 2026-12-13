@@ -36,6 +36,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
     private readonly SkImageView _heroImage = new() { PlaceholderToken = "surface1" };
     private readonly CompositeTransform _heroMotion = new();
     private readonly SkVideoView _heroVideo = new() { Visibility = Visibility.Collapsed };
+    private AnimationViewport? _heroVideoViewport;
     private PrimaryBannerEffect? _heroPrimaryEffect;
     private readonly Grid _identityHost = new();
     private readonly Grid _heroFrame = new();
@@ -313,6 +314,18 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         SurfaceComposer.Detach(_identityHost);
 
         var art = new Grid();
+        _heroVideoViewport?.Detach();
+        var viewport = new AnimationViewport(art, SyncHeroPlayback);
+        _heroVideoViewport = viewport;
+        art.Loaded += (_, _) => { if (ReferenceEquals(_heroVideoViewport, viewport)) { viewport.Attach(); SyncHeroPlayback(); } };
+        art.Unloaded += (_, _) =>
+        {
+            viewport.Detach();
+            art.DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (!_retired && !art.IsLoaded && ReferenceEquals(_heroVideoViewport, viewport)) StopHeroVideo();
+            });
+        };
         _heroImage.Aperture = _spotlight.Aperture;
         _heroVideo.Aperture = _spotlight.Aperture;
         _heroImage.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -331,6 +344,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
             _heroImage.Height = args.NewSize.Height;
             _heroVideo.Width = args.NewSize.Width;
             _heroVideo.Height = args.NewSize.Height;
+            if (ReferenceEquals(_heroVideoViewport, viewport)) SyncHeroPlayback();
         };
         art.Children.Add(_heroImage);
         art.Children.Add(_heroVideo);
@@ -813,6 +827,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
     private void PlayHeroVideo(HomeSpotlightViewModel spotlight, PlaybackPresentationState playback)
     {
         if (_spotlight.Composition == "snapshot" || !IsActive
+            || _heroVideoViewport?.IsVisible() != true
             || !spotlight.HasBannerVideo || !ResourceGovernor.Shared.IsPrimaryVideoAllowed
             || ReducedMotionAuthority.IsReduced)
         {
@@ -820,15 +835,9 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
             return;
         }
 
-        if (string.Equals(_heroVideo.SourcePath, spotlight.BannerVideoPath,
-            StringComparison.OrdinalIgnoreCase) && _heroVideo.Visibility == Visibility.Visible)
-        {
-            return;
-        }
-
-        // Keep the poster visible until the new source emits its first decoded frame.
-        _heroVideo.Visibility = Visibility.Collapsed;
+        // Preserve a live shared frame across governor changes; the poster covers source changes.
         _heroVideo.Play(spotlight.BannerVideoPath, loop: playback.LoopMode == "loop");
+        _heroVideo.Visibility = _heroVideo.HasFrame ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnHeroVideoFrameReady()
@@ -1796,6 +1805,8 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         _railRenderQueued = false;
         OnSuspended();
         RetireReel();
+        _heroVideoViewport?.Detach();
+        _heroVideoViewport = null;
         _heroVideo.Dispose();
         base.Dispose();
     }

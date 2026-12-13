@@ -304,6 +304,7 @@ public sealed class ProfileHeaderView : Grid, IDisposable
         Visibility = Visibility.Collapsed,
     };
     private readonly Grid _primaryBannerMedia = new();
+    private readonly AnimationViewport _primaryBannerViewport;
     private readonly PrimaryBannerEffect _primaryBannerEffect;
     private readonly FrameworkElement _bannerEffect;
     private readonly EffectView _focusedMediaEffect;
@@ -375,6 +376,14 @@ public sealed class ProfileHeaderView : Grid, IDisposable
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
+        _primaryBannerViewport = new(_primaryBannerMedia, UpdateBannerState);
+        _primaryBannerMedia.Loaded += (_, _) => { _primaryBannerViewport.Attach(); UpdateBannerState(); };
+        _primaryBannerMedia.Unloaded += (_, _) =>
+        {
+            _primaryBannerViewport.Detach();
+            DispatcherQueue?.TryEnqueue(() => { if (!_disposed && !_primaryBannerMedia.IsLoaded) PauseBanner(); });
+        };
+        _primaryBannerMedia.SizeChanged += (_, _) => UpdateBannerState();
         _primaryBannerMedia.Children.Add(_bannerPoster);
         _primaryBannerMedia.Children.Add(_bannerVideo);
         _primaryBannerEffect = new PrimaryBannerEffect(_primaryBannerMedia);
@@ -910,13 +919,14 @@ public sealed class ProfileHeaderView : Grid, IDisposable
 
     private void UpdateBannerState()
     {
+        if (_disposed) return;
         if (_state is not { } state || string.IsNullOrWhiteSpace(state.BannerVideoPath))
         {
             ClearBanner();
             return;
         }
 
-        if (!_active || state.ReducedMotion
+        if (!_active || state.ReducedMotion || !_primaryBannerViewport.IsVisible()
             || (!state.IndependentModules && state.Layout.BannerMode == ProfileLayoutBannerMode.None)
             || !Neuterradise.App.SystemServices.Resources.ResourceGovernor.Shared.IsPrimaryVideoAllowed)
         {
@@ -983,6 +993,7 @@ public sealed class ProfileHeaderView : Grid, IDisposable
         _identityHost.Content = null;
         _detailsHost.Content = null;
         _artwork?.SetActive(false);
+        _primaryBannerViewport.Detach();
         _bannerVideo.Dispose();
         _bannerPoster.Source = null;
         _bannerRegion.Children.Clear();

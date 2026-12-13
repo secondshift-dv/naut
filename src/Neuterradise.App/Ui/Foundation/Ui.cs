@@ -568,7 +568,8 @@ public static class UI
         return sheet.Margin(6);
     }
 
-    public static Button IconButton(string iconKey, string tooltip, Action? onClick = null, double size = 28, ICommand? command = null, object? parameter = null)
+    public static Button IconButton(string iconKey, string tooltip, Action? onClick = null, double size = 28, ICommand? command = null, object? parameter = null,
+        Action<Control>? afterTheme = null, Func<double>? restingOpacity = null)
     {
         var theme = ThemeRuntime.Current;
         var button = new Button
@@ -592,29 +593,29 @@ public static class UI
             button.Click += (_, _) => onClick();
         }
 
-        AddPointerFeedback(button);
-        theme.TrackControlFamily(button, "icon-button", neutral: false, compact: true, kind: ButtonKind.Ghost);
+        AddPointerFeedback(button, restingOpacity);
+        theme.TrackControlFamily(button, "icon-button", neutral: false, compact: true, kind: ButtonKind.Ghost, afterApply: afterTheme);
         AttachSemanticIconMotion(button, iconKey);
         return button;
     }
 
-    private static void AddPointerFeedback(Button button)
+    private static void AddPointerFeedback(Button button, Func<double>? opacity = null)
     {
         var restingOpacity = button.Opacity;
         button.PointerEntered += (_, _) =>
         {
-            restingOpacity = button.Opacity;
+            restingOpacity = opacity?.Invoke() ?? button.Opacity;
             if (button.IsEnabled) button.Opacity = restingOpacity * 0.88;
         };
         button.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) =>
         {
-            if (button.IsEnabled) button.Opacity = restingOpacity * 0.72;
+            if (button.IsEnabled) button.Opacity = (opacity?.Invoke() ?? restingOpacity) * 0.72;
         }), true);
         button.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) =>
         {
-            button.Opacity = restingOpacity;
+            button.Opacity = opacity?.Invoke() ?? restingOpacity;
         }), true);
-        button.PointerExited += (_, _) => button.Opacity = restingOpacity;
+        button.PointerExited += (_, _) => button.Opacity = opacity?.Invoke() ?? restingOpacity;
     }
 
     public static void AttachSemanticIconMotion(Button button, string iconKey)

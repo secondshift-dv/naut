@@ -198,3 +198,7 @@ Visual fingerprints are optional maintenance work, not import readiness or dupli
 ### Application replacement
 
 The updater retains all signed-manifest, SHA-256 and durable-write checks. Pinned ancestry reduces redundant backup path inspection without changing the backup digest. The helper reports replacement phases and bounded file counts, preserves operation-bound failure details and uses verified recovery before catalog writes. Headless synthetic tests cover interrupted replacement, invalid installed targets, journal-write failures and competing helpers. No material cross-volume speedup or native visual acceptance is claimed.
+
+### Adaptive presentation (v0.0.51)
+
+Visible decorative WebP admits four sessions at idle and two during interaction, background work or Reduced quality. Native scene motion and artwork rotation share eight slots (four in Reduced). During scrolling, import, Vault Health, visual-order preparation, update download or verification, and the 1.6-second settlement interval, native animation and decorative WebP use slower frame cadence. Two visible Banner sources can remain active in Reduced and constrained foreground work with up to 12 UI frame publications per second and below-normal decoder priority; FFmpeg output remains 24 FPS. Hard memory pressure, inactive windows and Reduced Motion stop decorative playback. These are configured limits, not measured CPU/GPU savings or native visual acceptance.

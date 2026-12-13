@@ -1,7 +1,13 @@
 using Neuterradise.App.Presentation;
 using Microsoft.UI.Xaml.Media;
+using Neuterradise.App.SystemServices.Resources;
 
 namespace Neuterradise.App.Ui;
+
+internal interface ISceneMotionHost
+{
+    void ApplyAdmission(bool admitted);
+}
 
 internal static class PresentationVisualScheduler
 {
@@ -10,24 +16,10 @@ internal static class PresentationVisualScheduler
     private static bool _updating;
     private static bool _dirty;
 
-    private static readonly List<SceneMotionView> SceneHosts = [];
-    private const int MaxActiveSceneLayers = 8;
+    private static readonly SceneMotionAdmission<ISceneMotionHost> Scenes = new((host, admitted) => host.ApplyAdmission(admitted));
 
-    public static void SetSceneActive(SceneMotionView host, bool active)
-    {
-        if (active)
-        {
-            if (SceneHosts.Contains(host)) return;
-            SceneHosts.Add(host);
-        }
-        else
-        {
-            if (!SceneHosts.Remove(host)) return;
-            host.ApplyAdmission(false);
-        }
-        for (var index = 0; index < SceneHosts.Count; index++)
-            SceneHosts[index].ApplyAdmission(index < MaxActiveSceneLayers);
-    }
+    public static void SetSceneActive(ISceneMotionHost host, bool active) =>
+        Scenes.SetActive(host, active, ResourceGovernor.Shared.SceneMotionLimit);
 
     private static event Action<long>? Frame;
     public static void StartClock(Action<long> handler)

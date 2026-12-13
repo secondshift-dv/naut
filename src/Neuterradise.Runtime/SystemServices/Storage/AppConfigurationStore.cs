@@ -94,6 +94,8 @@ public sealed record ShellNavigationConfiguration(bool Native = false, ShellVisi
     public bool ShowGalleryCustomize { get; init; } = true;
     public bool ShowCardCustomize { get; init; } = true;
     public bool ShowProfileCustomize { get; init; } = true;
+    public bool ShowFigureControls { get; init; } = true;
+    public bool ShowFigureReset { get; init; } = true;
     public Dictionary<string, PackCustomizeVisibility>? PackCustomize { get; init; }
     [JsonIgnore]
     public bool ShowsCardCustomize => ShowsCustomize(CustomizeSurface.Card);

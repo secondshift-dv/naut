@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using Neuterradise.App.SystemServices.Database;
 using Neuterradise.App.SystemServices.Storage;
+using Neuterradise.App.SystemServices.Resources;
 
 namespace Neuterradise.App.SystemServices.Updates;
 
@@ -336,6 +337,7 @@ public sealed class UpdateCoordinator : IDisposable
                 return UpdateCommandResult.Failed(error);
             }
 
+            using var presentationWork = ResourceGovernor.Shared.EnterPresentationWork();
             var progress = new UpdateProgressCallback(value => ReportProgress(value, manifest.ProductVersion));
             var incremental = await new IncrementalUpdateService(_appState, _install, _download,
                 new UpdatePackageValidator(_install)).StageAsync(feed, manifest, operationId, progress,
@@ -410,6 +412,7 @@ public sealed class UpdateCoordinator : IDisposable
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            using var presentationWork = ResourceGovernor.Shared.EnterPresentationWork();
             var read = await _localPackageReader.ReadAsync(archivePath, cancellationToken).ConfigureAwait(false);
             if (!read.IsSuccess || read.Manifest is null)
             {
@@ -455,6 +458,7 @@ public sealed class UpdateCoordinator : IDisposable
         await _operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            using var presentationWork = ResourceGovernor.Shared.EnterPresentationWork();
             var read = await _localPackageReader.ReadAsync(archivePath, cancellationToken).ConfigureAwait(false);
             if (!read.IsSuccess || read.Manifest is null || string.IsNullOrWhiteSpace(read.ArchivePath))
             {

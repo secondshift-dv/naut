@@ -5,7 +5,6 @@ using Neuterradise.App.Media.Image;
 using Neuterradise.App.Presentation;
 using Neuterradise.App.Shell;
 using Neuterradise.App.SystemServices.Resources;
-using Windows.Foundation;
 
 namespace Neuterradise.App.Ui;
 
@@ -14,7 +13,7 @@ internal sealed class AnimatedArtworkView : Grid
 {
     private readonly string _path;
     private readonly SkImageView _image;
-    private ScrollViewer? _viewport;
+    private readonly AnimationViewport _viewport;
     private CancellationTokenSource? _playback;
     private bool _active = true;
     private bool _loaded;
@@ -23,6 +22,7 @@ internal sealed class AnimatedArtworkView : Grid
     public AnimatedArtworkView(string path, MediaAperturePlan? aperture = null)
     {
         _path = path;
+        _viewport = new(this, RefreshActivity);
         IsHitTestVisible = false;
         _image = new SkImageView
         {
@@ -35,13 +35,7 @@ internal sealed class AnimatedArtworkView : Grid
         {
             if (_loaded) return;
             _loaded = true;
-            for (var parent = VisualTreeHelper.GetParent(this); parent is not null; parent = VisualTreeHelper.GetParent(parent))
-                if (parent is ScrollViewer scroll)
-                {
-                    _viewport = scroll;
-                    scroll.ViewChanged += OnViewportChanged;
-                    break;
-                }
+            _viewport.Attach();
             ResourceGovernor.Shared.Changed += OnChanged;
             ReducedMotionAuthority.Changed += OnChanged;
             AnimatedImagePlayback.AdmissionAvailable += OnAdmissionAvailable;
@@ -54,8 +48,7 @@ internal sealed class AnimatedArtworkView : Grid
             ResourceGovernor.Shared.Changed -= OnChanged;
             ReducedMotionAuthority.Changed -= OnChanged;
             AnimatedImagePlayback.AdmissionAvailable -= OnAdmissionAvailable;
-            if (_viewport is not null) _viewport.ViewChanged -= OnViewportChanged;
-            _viewport = null;
+            _viewport.Detach();
             RefreshActivity();
         };
         SizeChanged += (_, _) => RefreshActivity();
@@ -69,23 +62,12 @@ internal sealed class AnimatedArtworkView : Grid
 
     private void OnChanged(object? sender, EventArgs args) => UiDispatch.Run(RefreshActivity);
     private void OnAdmissionAvailable(object? sender, EventArgs args) => UiDispatch.Post(RefreshActivity);
-    private void OnViewportChanged(object? sender, ScrollViewerViewChangedEventArgs args) => RefreshActivity();
 
     private bool Eligible()
     {
         var governor = ResourceGovernor.Shared;
-        if (!_active || !_loaded || ReducedMotionAuthority.IsReduced || governor.DecorativeImageLimit == 0
-            || ActualWidth <= 0 || ActualHeight <= 0
-            || !PresentationEffects.IsTreeActive(this)) return false;
-        for (DependencyObject? current = this; current is FrameworkElement element; current = VisualTreeHelper.GetParent(current))
-            if (element.Visibility != Visibility.Visible || element.Opacity <= 0) return false;
-        if (_viewport is null) return true;
-        try
-        {
-            var bounds = TransformToVisual(_viewport).TransformBounds(new Rect(0, 0, ActualWidth, ActualHeight));
-            return bounds.Bottom > 0 && bounds.Right > 0 && bounds.X < _viewport.ActualWidth && bounds.Y < _viewport.ActualHeight;
-        }
-        catch (InvalidOperationException) { return false; }
+        return _active && _loaded && !ReducedMotionAuthority.IsReduced
+            && governor.DecorativeImageLimit > 0 && _viewport.IsVisible();
     }
 
     internal void RefreshActivity()

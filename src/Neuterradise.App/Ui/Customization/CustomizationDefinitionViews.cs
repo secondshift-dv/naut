@@ -259,7 +259,8 @@ public sealed partial class CustomizationCenter
         collection.HorizontalAlignment = HorizontalAlignment.Center;
         collection.VerticalAlignment = VerticalAlignment.Center;
 
-        var count = isSingleColumn ? 2 : 3;
+        var count = isSingleColumn ? 2 : layout.Responsive?.Proportional == true
+            ? layout.GridGeometry(layout.Responsive.ReferenceWidth, layout.MaxColumns).Columns : 3;
         for (var index = 0; index < count; index++)
         {
             var visual = new CardVisual(definition);

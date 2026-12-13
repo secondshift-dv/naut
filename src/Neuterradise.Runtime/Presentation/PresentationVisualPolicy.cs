@@ -69,3 +69,66 @@ public static class PresentationVisualPolicy
         byte Mix(byte channel, byte target) => (byte)Math.Clamp(Math.Round(channel + (target - channel) * strength), 0, 255);
     }
 }
+
+// Common-coordinate intersection keeps nested viewport and canvas clipping cumulative.
+public readonly record struct AnimationBounds(double X, double Y, double Width, double Height)
+{
+    public bool HasArea => Width > 0 && Height > 0;
+
+    public AnimationBounds Intersect(AnimationBounds other)
+    {
+        var left = Math.Max(X, other.X);
+        var top = Math.Max(Y, other.Y);
+        return new(left, top, Math.Max(0, Math.Min(X + Width, other.X + other.Width) - left),
+            Math.Max(0, Math.Min(Y + Height, other.Y + other.Height) - top));
+    }
+}
+
+// UI-thread admission, independent of renderer objects so the production policy can be exercised headlessly.
+public sealed class SceneMotionAdmission<T>(Action<T, bool> apply) where T : class
+{
+    private readonly List<T> _eligible = [];
+    private readonly HashSet<T> _admitted = [];
+    private int _limit;
+    private bool _updating;
+    private bool _dirty;
+
+    public void SetActive(T host, bool active, int limit)
+    {
+        var changed = _limit != limit;
+        _limit = limit;
+        if (active)
+        {
+            if (!_eligible.Contains(host))
+            {
+                _eligible.Add(host);
+                changed = true;
+            }
+        }
+        else changed |= _eligible.Remove(host);
+        if (!changed) return;
+        _dirty = true;
+        if (_updating) return;
+        _updating = true;
+        try
+        {
+            while (_dirty)
+            {
+                _dirty = false;
+                var target = _eligible.Take(_limit).ToArray();
+                foreach (var retired in _admitted.Where(host => !target.Contains(host)).ToArray())
+                {
+                    _admitted.Remove(retired);
+                    apply(retired, false);
+                }
+                if (_dirty) continue;
+                foreach (var admitted in target)
+                {
+                    if (_admitted.Add(admitted)) apply(admitted, true);
+                    if (_dirty) break;
+                }
+            }
+        }
+        finally { _updating = false; }
+    }
+}

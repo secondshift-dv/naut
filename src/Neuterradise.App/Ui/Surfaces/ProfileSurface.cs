@@ -67,6 +67,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
     {
         _vm = vm;
         _figureView = new ProfileFigureView(services, vm.ProfileId);
+        RefreshFigureButtons();
         _media = new MediaGridPanel(services, vm.MediaGrid, () => Context, ResolvePresentation, BringMediaIntoView);
         ProfileLayoutResolver.TryGetBuiltInPreset(ProfileLayoutResolver.FallbackPresetId, out _layout);
 
@@ -315,8 +316,15 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
         }
     }
 
+    internal void RefreshFigureButtons()
+    {
+        var settings = Services.Root?.ShellNavigation;
+        _figureView.ApplyButtonPreferences(settings?.ShowFigureControls ?? true, settings?.ShowFigureReset ?? true);
+    }
+
     protected override void OnActivated(AppRoute route)
     {
+        RefreshFigureButtons();
         if (route is ProfileRoute profileRoute && profileRoute.ProfileId == _vm.ProfileId)
         {
             _editOnReady = profileRoute.EditOnOpen;

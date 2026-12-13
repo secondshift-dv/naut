@@ -223,7 +223,6 @@ public sealed class AnimatedImagePlayback : IDisposable
             {
                 var session = await Task.Run(() =>
                 {
-                    using var work = ResourceGovernor.Shared.EnterForegroundDiskWork();
                     playback.Token.ThrowIfCancellationRequested();
                     return new AnimatedImagePlayback(path, maximumEdge);
                 }, playback.Token).ConfigureAwait(false);
@@ -295,6 +294,9 @@ public sealed class AnimatedImagePlayback : IDisposable
                 token.ThrowIfCancellationRequested();
                 if (eligible?.Invoke() == false) return false;
                 var duration = pending.Duration;
+                // Preserve dependent WebP frame order while reducing decode and presentation frequency.
+                if (_decoration is not null && ResourceGovernor.Shared.IsPresentationConstrained)
+                    duration = TimeSpan.FromMilliseconds(Math.Max(66, duration.TotalMilliseconds));
                 // Correct ordinary timer overshoot without a catch-up burst after a long stall.
                 var now = clock.Elapsed;
                 deadline += duration;
@@ -344,7 +346,7 @@ public sealed class AnimatedImagePlayback : IDisposable
         }
         else
         {
-            using var work = ResourceGovernor.Shared.EnterForegroundDiskWork();
+            using var work = _decoration is null ? ResourceGovernor.Shared.EnterForegroundDiskWork() : null;
             var codec = _codec!;
             var bitmap = _bitmap!;
             var frame = _frames![_index];

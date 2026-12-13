@@ -2261,9 +2261,17 @@
     <sys:String x:Key="Settings.Navigation.Visible">Sichtbar</sys:String>
     <sys:String x:Key="Settings.Navigation.AutoHide">Automatisch ausblenden</sys:String>
     <sys:String x:Key="Settings.Navigation.Hidden">Ausgeblendet</sys:String>
-    <sys:String x:Key="Settings.Navigation.Recovery">Für automatisches Ausblenden den Zeiger zum angedockten Rand bewegen. F10 blendet die Navigation ein; Escape schaltet die vorübergehende Sichtbarkeit um. Einstellungen und Import behalten die native Navigation. Strg + , öffnet die Einstellungen.</sys:String>
+    <sys:String x:Key="Settings.Navigation.Recovery">Für automatisches Ausblenden den Zeiger zum angedockten Rand bewegen. F10 blendet die Navigation ein; Escape schaltet die vorübergehende Sichtbarkeit um. In Einstellungen und Import bleibt die Navigation sichtbar; F10 stellt bei aktiver benutzerdefinierter Navigation die native Navigation wieder her. Strg + , öffnet die Einstellungen.</sys:String>
     <sys:String x:Key="Customize.ProfileLayout.PreserveComposition">Komposition beibehalten</sys:String>
     <sys:String x:Key="Settings.Appearance.CustomizeButtons">Anpassungsschaltflächen</sys:String>
+    <sys:String x:Key="Settings.Appearance.Presets">Voreinstellungen</sys:String>
+    <sys:String x:Key="Settings.Appearance.VisualStyle">Visueller Stil</sys:String>
+    <sys:String x:Key="Settings.Appearance.Buttons">Schaltflächen</sys:String>
+    <sys:String x:Key="Settings.Appearance.ButtonsGeneral">Allgemein</sys:String>
+    <sys:String x:Key="Settings.Appearance.PackOverrides">Pack-Ausnahmen</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.FollowPack">Pack-Vorgabe</sys:String>
+    <sys:String x:Key="Settings.Interaction.Reset">Tastenkürzel und Animation zurücksetzen</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.Help">Pack-Vorgabe folgt der Sichtbarkeit des Packs. Ausgeblendet verbirgt die jeweilige Schaltfläche. Bei wenig Platz bleiben die Aktionen per Rechtsklick erreichbar; Doppelklick setzt die Ansicht zurück.</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Show">Anpassungsschaltflächen anzeigen</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Help">Per Rechtsklick auf einen Bereich oder eine Karte anpassen, auch wenn die Schaltflächen ausgeblendet sind.</sys:String>
     <sys:String x:Key="Gallery.OpenProfile">Profile öffnen</sys:String>
@@ -2328,7 +2336,7 @@
     <sys:String x:Key="Interaction.WorkspaceCollector">Sammler</sys:String>
     <sys:String x:Key="Interaction.WorkspaceCustom">Benutzerdefiniert</sys:String>
     <sys:String x:Key="Interaction.WorkspaceDefault">Standard</sys:String>
-    <sys:String x:Key="Interaction.WorkspaceHelp">Arbeitsbereichsvorgaben ändern Navigation, Seitengröße und Steuerelemente, ohne Präsentationspakete zu ändern.</sys:String>
+    <sys:String x:Key="Interaction.WorkspaceHelp">Arbeitsbereichsvorgaben ändern Navigation, Seitengröße und Steuerelemente, ohne Präsentationspakete zu ändern. 3D-Figuren-Schaltflächen bleiben unabhängig.</sys:String>
     <sys:String x:Key="Interaction.WorkspaceMinimal">Minimalistisch</sys:String>
     <sys:String x:Key="Interaction.WorkspacePageSize">Galerie-Seitengröße</sys:String>
     <sys:String x:Key="Interaction.AllMedia">Alle Medien</sys:String>

@@ -4,7 +4,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Neuterradise.App.Presentation;
 using Neuterradise.App.Media;
 using Neuterradise.App.Profiles;
@@ -22,7 +21,7 @@ internal sealed class ArtworkCompositionView : Grid
     private readonly Grid _stage = new();
     private readonly Grid _output = new();
     private readonly Grid _sourceHost = new();
-    private readonly List<Storyboard> _motion = [];
+    private readonly List<RotationMotion> _motion = [];
     private readonly List<AnimatedArtworkView> _animatedImages = [];
     private readonly ArtworkPlan _plan;
     private readonly List<(int Index, string SlotId, SceneBannerView View)> _bannerLayers = [];
@@ -32,7 +31,7 @@ internal sealed class ArtworkCompositionView : Grid
     private CancellationTokenSource? _bannerRequest;
     private enum BannerResolutionState { Pending, Resolved, RetryExhausted }
     private BannerResolutionState _bannerResolution;
-    private ScrollViewer? _bannerViewport;
+    private readonly AnimationViewport _animationViewport;
     private ContainerVisual? _maskHost;
     private CompositionVisualSurface? _source;
     private SpriteVisual? _sprite;
@@ -41,11 +40,11 @@ internal sealed class ArtworkCompositionView : Grid
     private bool _spriteAttached;
     private bool _loaded;
     private bool _active = true;
-    private bool _animated;
 
     public ArtworkCompositionView(ArtworkPlan plan, Func<string, FrameworkElement?> role)
     {
         _plan = plan;
+        _animationViewport = new(this, RefreshActivity);
         var positioned = plan.Layers.Any(layer => layer.Placement is not null || layer.Narrow is not null);
         for (var index = 0; index < plan.Layers.Count; index++)
         {
@@ -98,7 +97,7 @@ internal sealed class ArtworkCompositionView : Grid
         SizeChanged += (_, _) =>
         {
             UpdateSize();
-            if (_bannerLayers.Count != 0) RefreshBanners();
+            RefreshActivity();
         };
         _stage.SizeChanged += (_, _) => UpdateStage();
         Loaded += (_, _) =>
@@ -107,15 +106,8 @@ internal sealed class ArtworkCompositionView : Grid
             _loaded = true;
             ConnectMask();
             UpdateSize();
-            if (_bannerLayers.Count != 0)
-                for (var parent = VisualTreeHelper.GetParent(this); parent is not null; parent = VisualTreeHelper.GetParent(parent))
-                    if (parent is ScrollViewer scroll)
-                    {
-                        _bannerViewport = scroll;
-                        scroll.ViewChanged += OnBannerViewportChanged;
-                        break;
-                    }
             if (_motion.Count == 0 && _bannerLayers.Count == 0) return;
+            _animationViewport.Attach();
             ResourceGovernor.Shared.Changed += OnMotionChanged;
             ReducedMotionAuthority.Changed += OnMotionChanged;
             UpdateMotion();
@@ -131,8 +123,7 @@ internal sealed class ArtworkCompositionView : Grid
                 ReducedMotionAuthority.Changed -= OnMotionChanged;
                 UpdateMotion();
             }
-            if (_bannerViewport is not null) _bannerViewport.ViewChanged -= OnBannerViewportChanged;
-            _bannerViewport = null;
+            _animationViewport.Detach();
             ResetBanners();
             RetireMask();
         };
@@ -310,26 +301,18 @@ internal sealed class ArtworkCompositionView : Grid
         foreach (var (_, _, view) in _bannerLayers) view.SetResource(null);
     }
 
-    private void OnBannerViewportChanged(object? sender, ScrollViewerViewChangedEventArgs args) => RefreshBanners();
-
-    private bool BannerInViewport()
+    internal void RefreshActivity()
     {
-        if (ActualWidth <= 0 || ActualHeight <= 0 || !PresentationEffects.IsTreeActive(this)) return false;
-        for (DependencyObject? current = this; current is FrameworkElement element; current = VisualTreeHelper.GetParent(current))
-            if (element.Visibility != Visibility.Visible || element.Opacity <= 0) return false;
-        if (_bannerViewport is null) return true;
-        try
-        {
-            var bounds = TransformToVisual(_bannerViewport).TransformBounds(new Rect(0, 0, ActualWidth, ActualHeight));
-            return bounds.Bottom > 0 && bounds.Right > 0 && bounds.X < _bannerViewport.ActualWidth && bounds.Y < _bannerViewport.ActualHeight;
-        }
-        catch (InvalidOperationException) { return false; }
+        UpdateMotion();
+        RefreshBanners();
     }
+
+    private bool BannerInViewport() => _animationViewport.IsVisible();
 
     private void RefreshBanners()
     {
         if (_bannerLayers.Count == 0 || !_loaded || !_active) return;
-        if (!BannerInViewport())
+        if (!BannerInViewport() || !ResourceGovernor.Shared.IsPrimaryVideoAllowed || ReducedMotionAuthority.IsReduced)
         {
             var pending = _bannerRequest;
             _bannerRequest = null;
@@ -337,17 +320,14 @@ internal sealed class ArtworkCompositionView : Grid
             foreach (var (_, _, view) in _bannerLayers) view.SetPlayback(false);
             return;
         }
-        if (_bannerResolution == BannerResolutionState.Pending && _bannerRequest is null
-            && !ResourceGovernor.Shared.IsScrolling && _bannerContext is { } context)
+        if (_bannerResolution == BannerResolutionState.Pending && _bannerRequest is null && _bannerContext is { } context)
         {
             var request = new CancellationTokenSource();
             _bannerRequest = request;
             TaskObserver.Observe(ResolveBannersAsync(context, request), "ArtworkCompositionView.ResolveBanners");
         }
-        var allow = ResourceGovernor.Shared.Tier == PresentationTier.Full && !ResourceGovernor.Shared.IsMemoryPressure
-            && !ResourceGovernor.Shared.IsScrolling && !ReducedMotionAuthority.IsReduced;
         foreach (var (_, _, view) in _bannerLayers)
-            view.SetPlayback(allow);
+            view.SetPlayback(true);
     }
 
     private async Task ResolveBannersAsync((MediaResourceAuthority Authority, Guid ProfileId, string? PrimaryPath, Guid? PrimaryId) context,
@@ -362,7 +342,7 @@ internal sealed class ArtworkCompositionView : Grid
             {
                 if (attempt > 0)
                     await Task.Delay(attempt == 1 ? 250 : 1000, request.Token).ConfigureAwait(true);
-                if (!IsCurrent() || !BannerInViewport() || ResourceGovernor.Shared.IsScrolling) return;
+                if (!IsCurrent() || !BannerInViewport() || !ResourceGovernor.Shared.IsPrimaryVideoAllowed || ReducedMotionAuthority.IsReduced) return;
                 var result = await Task.Run(() => context.Authority.ResolveSceneBannersAsync(
                     context.ProfileId, context.PrimaryPath, context.PrimaryId, choices, request.Token), request.Token).ConfigureAwait(true);
                 if (!IsCurrent()) return;
@@ -403,6 +383,8 @@ internal sealed class ArtworkCompositionView : Grid
         private SkVideoView? _video;
         private SceneBannerResource? _resource;
         private bool _failed;
+        private bool _allowed;
+        private readonly AnimationViewport _viewport;
         private BannerSlotAppearance _appearance = BannerSlotAppearance.Default;
         private BackdropView? _effect;
 
@@ -410,6 +392,10 @@ internal sealed class ArtworkCompositionView : Grid
         {
             IsHitTestVisible = false;
             Children.Add(_poster);
+            _viewport = new(this, RefreshPlayback);
+            Loaded += (_, _) => { _viewport.Attach(); RefreshPlayback(); };
+            Unloaded += (_, _) => { _viewport.Detach(); ReleaseVideo(); if (_effect is not null) _effect.IsSurfaceActive = false; };
+            SizeChanged += (_, _) => RefreshPlayback();
         }
 
         public void SetAppearance(BannerSlotAppearance appearance)
@@ -439,19 +425,28 @@ internal sealed class ArtworkCompositionView : Grid
                 Children.Add(_effect);
             }
             _effect.Plan = effectPlan.Environment;
+            RefreshPlayback();
         }
 
         public void SetResource(SceneBannerResource? resource)
         {
             if (_resource == resource) return;
-            SetPlayback(false);
+            ReleaseVideo();
             _resource = resource;
             _failed = false;
             _poster.Source = ImageRef.FromPath(resource?.PosterPath, 1600);
+            RefreshPlayback();
         }
 
         public void SetPlayback(bool allowed)
         {
+            _allowed = allowed;
+            RefreshPlayback();
+        }
+
+        private void RefreshPlayback()
+        {
+            var allowed = _allowed && IsLoaded && _viewport.IsVisible() && ResourceGovernor.Shared.IsPrimaryVideoAllowed && !ReducedMotionAuthority.IsReduced;
             if (_effect is not null) _effect.IsSurfaceActive = allowed && _resource is not null;
             if (!allowed || _resource is not { } resource || _failed)
             {
@@ -494,16 +489,7 @@ internal sealed class ArtworkCompositionView : Grid
         var transform = new RotateTransform();
         view.RenderTransform = transform;
         view.RenderTransformOrigin = new Point(plan.PivotX, plan.PivotY);
-        var animation = new DoubleAnimation
-        {
-            From = 0, To = plan.Clockwise ? 360 : -360,
-            Duration = new Duration(TimeSpan.FromSeconds(plan.Seconds)),
-        };
-        Storyboard.SetTarget(animation, transform);
-        Storyboard.SetTargetProperty(animation, "Angle");
-        var storyboard = new Storyboard { RepeatBehavior = RepeatBehavior.Forever };
-        storyboard.Children.Add(animation);
-        _motion.Add(storyboard);
+        _motion.Add(new RotationMotion(view, transform, plan));
     }
 
     private void OnMotionChanged(object? sender, EventArgs args) => UiDispatch.Run(() =>
@@ -516,13 +502,62 @@ internal sealed class ArtworkCompositionView : Grid
     {
         if (_motion.Count == 0) return;
         var animate = _loaded && _active && !ReducedMotionAuthority.IsReduced
-            && ResourceGovernor.Shared.Tier == PresentationTier.Full && !ResourceGovernor.Shared.IsMemoryPressure;
-        if (_animated == animate) return;
-        _animated = animate;
-        foreach (var storyboard in _motion)
+            && ResourceGovernor.Shared.SceneMotionLimit > 0 && BannerInViewport();
+        foreach (var motion in _motion) motion.SetActive(animate);
+    }
+
+    private sealed class RotationMotion : ISceneMotionHost
+    {
+        private readonly RotateTransform _transform;
+        private readonly ArtworkRotation _plan;
+        private readonly AnimationViewport _viewport;
+        private bool _active, _running;
+        private long _started, _lastFrame;
+
+        public RotationMotion(FrameworkElement owner, RotateTransform transform, ArtworkRotation plan)
         {
-            if (animate) storyboard.Begin();
-            else storyboard.Stop();
+            _transform = transform;
+            _plan = plan;
+            _viewport = new(owner, Refresh);
+            owner.Loaded += (_, _) => { _viewport.Attach(); Refresh(); };
+            owner.Unloaded += (_, _) =>
+            {
+                _viewport.Detach();
+                PresentationVisualScheduler.SetSceneActive(this, false);
+            };
+            owner.SizeChanged += (_, _) => Refresh();
+        }
+
+        public void SetActive(bool active)
+        {
+            _active = active;
+            Refresh();
+        }
+
+        private void Refresh() => PresentationVisualScheduler.SetSceneActive(this,
+            _active && ResourceGovernor.Shared.SceneMotionLimit > 0 && _viewport.IsVisible());
+
+        public void ApplyAdmission(bool admitted)
+        {
+            if (_running == admitted) return;
+            _running = admitted;
+            if (admitted)
+            {
+                _started = _lastFrame = Environment.TickCount64;
+                PresentationVisualScheduler.StartClock(OnFrame);
+            }
+            else
+            {
+                PresentationVisualScheduler.StopClock(OnFrame);
+                _transform.Angle = 0;
+            }
+        }
+
+        private void OnFrame(long now)
+        {
+            if (!_running || now - _lastFrame < (ResourceGovernor.Shared.IsPresentationConstrained ? 66 : 33)) return;
+            _lastFrame = now;
+            _transform.Angle = ((now - _started) / (_plan.Seconds * 1000) % 1) * (_plan.Clockwise ? 360 : -360);
         }
     }
 }

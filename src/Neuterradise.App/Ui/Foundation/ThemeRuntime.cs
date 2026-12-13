@@ -38,7 +38,7 @@ public sealed class ThemeRuntime
         Tokens.Number("densityControlHeight", 30), 8, "token:surface3", "token:surfaceHover",
         "token:surfacePressed", "token:borderDefault", "token:focus")).For(family);
 
-    public void TrackControlFamily(Control control, string family, bool neutral = true, bool compact = false, ButtonKind kind = ButtonKind.Secondary, ControlSkinPlan? preview = null, bool contrastComboBox = false, Func<DropdownPresentationPlan?>? dropdown = null)
+    public void TrackControlFamily(Control control, string family, bool neutral = true, bool compact = false, ButtonKind kind = ButtonKind.Secondary, ControlSkinPlan? preview = null, bool contrastComboBox = false, Func<DropdownPresentationPlan?>? dropdown = null, Action<Control>? afterApply = null)
     {
         var authoredResources = dropdown is null ? null : new Dictionary<string, (bool Present, object? Value)>(StringComparer.Ordinal);
         var originalWidth = control.Width;
@@ -304,6 +304,7 @@ public sealed class ThemeRuntime
             }
             hadDropdown = localDropdown is not null;
             hadScene = scene is not null;
+            afterApply?.Invoke(value);
         });
     }
 
@@ -703,13 +704,13 @@ public sealed class ThemeRuntime
     }
 
     public void ApplyType(TextBlock block, string role, string? colorToken = null, double? fontSize = null,
-        int? weight = null, string? fontRole = null)
+        int? weight = null, string? fontRole = null, string? trailingColor = null)
     {
         if (!_typed.TryGetValue(block, out var registration))
             block.Loaded += OnTrackedTextLoaded;
         if (registration is null || registration.Role != role || registration.Color != colorToken || registration.FontSize != fontSize
-            || registration.Weight != weight || registration.FontRole != fontRole)
-            _typed.AddOrUpdate(block, registration = new TypeRegistration(role, colorToken, fontSize, weight, fontRole));
+            || registration.Weight != weight || registration.FontRole != fontRole || registration.TrailingColor != trailingColor)
+            _typed.AddOrUpdate(block, registration = new TypeRegistration(role, colorToken, fontSize, weight, fontRole, trailingColor));
         ApplyRegisteredType(block, registration);
     }
 
@@ -732,6 +733,9 @@ public sealed class ThemeRuntime
         block.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
         block.FontWeight = new Windows.UI.Text.FontWeight((ushort)(registration.Weight ?? style.Weight));
         block.Foreground = ScopedBrush(block, registration.Color ?? style.ColorRole);
+        if (registration.TrailingColor is { } trailingColor && block.Inlines.Count == 2
+            && block.Inlines[1] is Microsoft.UI.Xaml.Documents.Run trailing)
+            trailing.Foreground = ScopedBrush(block, trailingColor);
         registration.Paper = PaperFor(block);
         registration.ButtonScope = buttonScope;
         registration.AppliedRevision = _appearanceRevision;
@@ -1047,7 +1051,7 @@ public sealed class ThemeRuntime
             if (element.IsLoaded) apply(element);
     }
 
-    private sealed record TypeRegistration(string Role, string? Color, double? FontSize, int? Weight, string? FontRole)
+    private sealed record TypeRegistration(string Role, string? Color, double? FontSize, int? Weight, string? FontRole, string? TrailingColor)
     {
         public int AppliedRevision { get; set; } = -1;
         public ProfilePaperPlan? Paper { get; set; }

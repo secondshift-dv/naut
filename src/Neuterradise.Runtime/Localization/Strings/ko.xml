@@ -2261,9 +2261,17 @@
     <sys:String x:Key="Settings.Navigation.Visible">표시</sys:String>
     <sys:String x:Key="Settings.Navigation.AutoHide">자동 숨김</sys:String>
     <sys:String x:Key="Settings.Navigation.Hidden">숨김</sys:String>
-    <sys:String x:Key="Settings.Navigation.Recovery">자동 숨김에서는 포인터를 도킹 가장자리로 이동합니다. F10으로 숨겨진 탐색을 표시하고 Escape로 임시 표시를 전환합니다. 설정과 가져오기에서는 기본 탐색을 사용할 수 있습니다. Ctrl + ,로 설정을 엽니다.</sys:String>
+    <sys:String x:Key="Settings.Navigation.Recovery">자동 숨김에서는 포인터를 도킹 가장자리로 이동합니다. F10으로 숨겨진 탐색을 표시하고 Escape로 임시 표시를 전환합니다. 설정과 가져오기에서는 탐색이 항상 표시되며, 사용자 지정 탐색이 활성화된 경우 F10으로 기본 탐색을 복원합니다. Ctrl + ,로 설정을 엽니다.</sys:String>
     <sys:String x:Key="Customize.ProfileLayout.PreserveComposition">구성 유지</sys:String>
     <sys:String x:Key="Settings.Appearance.CustomizeButtons">사용자 지정 버튼</sys:String>
+    <sys:String x:Key="Settings.Appearance.Presets">프리셋</sys:String>
+    <sys:String x:Key="Settings.Appearance.VisualStyle">시각 스타일</sys:String>
+    <sys:String x:Key="Settings.Appearance.Buttons">버튼</sys:String>
+    <sys:String x:Key="Settings.Appearance.ButtonsGeneral">일반</sys:String>
+    <sys:String x:Key="Settings.Appearance.PackOverrides">팩별 재정의</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.FollowPack">팩 기본값</sys:String>
+    <sys:String x:Key="Settings.Interaction.Reset">단축키 및 애니메이션 초기화</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.Help">팩 기본값은 팩의 표시 설정을 따릅니다. 숨김은 모든 프로필에서 버튼을 숨깁니다. 공간이 부족하면 우클릭 메뉴에서 조작할 수 있고, 두 번 클릭하면 보기가 초기화됩니다.</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Show">사용자 지정 버튼 표시</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Help">버튼이 숨겨져 있어도 화면이나 카드를 마우스 오른쪽 버튼으로 클릭하여 사용자 지정할 수 있습니다.</sys:String>
     <sys:String x:Key="Gallery.OpenProfile">Profile 열기</sys:String>
@@ -2328,7 +2336,7 @@
     <sys:String x:Key="Interaction.WorkspaceCollector">수집가</sys:String>
     <sys:String x:Key="Interaction.WorkspaceCustom">사용자 설정</sys:String>
     <sys:String x:Key="Interaction.WorkspaceDefault">기본값</sys:String>
-    <sys:String x:Key="Interaction.WorkspaceHelp">작업 공간 프리셋은 프레젠테이션 팩을 변경하지 않고 탐색, 페이지 크기 및 컨트롤을 변경합니다.</sys:String>
+    <sys:String x:Key="Interaction.WorkspaceHelp">작업 공간 프리셋은 프레젠테이션 팩을 변경하지 않고 탐색, 페이지 크기 및 컨트롤을 변경합니다. 3D 피겨 버튼 설정은 독립적입니다.</sys:String>
     <sys:String x:Key="Interaction.WorkspaceMinimal">미니멀</sys:String>
     <sys:String x:Key="Interaction.WorkspacePageSize">갤러리 페이지 크기</sys:String>
     <sys:String x:Key="Interaction.AllMedia">모든 미디어</sys:String>

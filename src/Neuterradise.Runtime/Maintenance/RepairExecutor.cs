@@ -11,6 +11,7 @@ using Neuterradise.App.SystemServices.Operations;
 using Neuterradise.App.SystemServices.Storage;
 using Neuterradise.App.Import;
 using Neuterradise.App.SystemServices.Jobs;
+using Neuterradise.App.SystemServices.Resources;
 
 namespace Neuterradise.App.Maintenance;
 
@@ -67,6 +68,7 @@ public sealed class RepairExecutor
             await executionGate.WaitAsync(operation.CancellationToken).ConfigureAwait(false);
             try
             {
+                using var presentationWork = ResourceGovernor.Shared.EnterPresentationWork();
                 return await ExecuteCoreAsync(plan, operation.CancellationToken).ConfigureAwait(false);
             }
             finally

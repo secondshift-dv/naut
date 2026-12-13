@@ -122,6 +122,7 @@ public sealed class BackdropView : Grid
             ResourceGovernor.Shared.Changed += OnGovernorChanged;
             ThemeRuntime.Current.Changed += OnThemeChanged;
             ReducedMotionAuthority.Changed += OnMotionChanged;
+            _tier = CurrentTier();
             Rebuild();
             RefreshPreviewVisibility();
             UpdateSchedule();
@@ -327,7 +328,7 @@ public sealed class BackdropView : Grid
 
     private VisualTier CurrentTier()
     {
-        if (ReducedMotionAuthority.IsReduced)
+        if (ReducedMotionAuthority.IsReduced || ResourceGovernor.Shared.IsMemoryPressure)
         {
             return VisualTier.Fallback;
         }
@@ -533,7 +534,7 @@ public sealed class BackdropView : Grid
     private void OnFrame(long now)
     {
         // Scroll reduces drawing frequency without rebuilding layers or changing particle trajectories.
-        var interval = _tier == VisualTier.Full && !ResourceGovernor.Shared.IsScrolling ? 33 : 66;
+        var interval = _tier == VisualTier.Full && !ResourceGovernor.Shared.IsPresentationConstrained ? 33 : 66;
         if (now - _lastFrame < interval)
         {
             return;

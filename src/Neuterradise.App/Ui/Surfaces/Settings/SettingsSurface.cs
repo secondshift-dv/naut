@@ -2,6 +2,8 @@ using System.IO;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Automation;
 using Neuterradise.App.Activity;
 using Neuterradise.App.Design.Themes;
 using Neuterradise.App.Maintenance;
@@ -30,7 +32,10 @@ public sealed class SettingsSurface : Surface
     private bool _hasRendered;
     private SettingsSection _renderedSection;
     private SettingsSubsection? _renderedSubsection;
-    private string _appearanceTab = "theme";
+    private string _appearanceGroup = "style";
+    private string _appearanceStyle = PresentationSlots.Theme;
+    private bool _appearancePackOverrides;
+    private UIElement? _appearanceContent;
     private string? _customizePackId;
     private string _presentationTab = PresentationManagementView.DefaultTab;
 
@@ -139,8 +144,10 @@ public sealed class SettingsSurface : Surface
             && _presentationTab != PresentationManagementView.DefaultTab;
         if (target.Section == SettingsSection.Presentation)
             _presentationTab = PresentationManagementView.DefaultTab;
+        var refreshAppearance = target.Section == SettingsSection.Appearance && _vm.ActiveSection == target.Section;
         _vm.ApplyRoute(target);
         if (refreshOpenPresentation) Render();
+        else if (refreshAppearance) RenderAppearance();
     }
 
     private void RenderRail()
@@ -228,13 +235,69 @@ public sealed class SettingsSurface : Surface
             _ => Appearance(),
         };
         _page.Children.Add(section);
+        _appearanceContent = _vm.ActiveSection == SettingsSection.Appearance ? section : null;
 
         var targetOffset = preserveScroll ? previousOffset : 0;
         _content.ChangeView(null, targetOffset, null, true);
-        _content.DispatcherQueue.TryEnqueue(() => _content.ChangeView(null, targetOffset, null, true));
+        _content.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_page.Children.Contains(section)) _content.ChangeView(null, targetOffset, null, true);
+        });
         _renderedSection = _vm.ActiveSection;
         _renderedSubsection = _vm.ActiveSubsection;
         _hasRendered = true;
+    }
+
+    private static T AppearanceControl<T>(T control, string id) where T : FrameworkElement
+    {
+        AutomationProperties.SetAutomationId(control, "appearance." + id);
+        if (control is Button { Content: TextBlock text })
+        {
+            text.TextWrapping = TextWrapping.Wrap;
+            text.MaxLines = 2;
+            text.TextTrimming = TextTrimming.CharacterEllipsis;
+            control.Tip(text.Text);
+        }
+        return control;
+    }
+
+    private void RenderAppearance(bool resetScroll = false)
+    {
+        if (_vm.ActiveSection != SettingsSection.Appearance || _appearanceContent is not { } previous
+            || !_page.Children.Contains(previous)) return;
+        string? focusId = null;
+        if (_root.XamlRoot is { } xamlRoot && FocusManager.GetFocusedElement(xamlRoot) is Control { FocusState: FocusState.Keyboard } focused)
+        {
+            for (DependencyObject? node = focused; node is not null; node = VisualTreeHelper.GetParent(node))
+            {
+                if (node is FrameworkElement element && AutomationProperties.GetAutomationId(element) is { Length: > 0 } id
+                    && id.StartsWith("appearance.", StringComparison.Ordinal)) focusId ??= id;
+                if (ReferenceEquals(node, previous)) break;
+                if (ReferenceEquals(node, _root)) { focusId = null; break; }
+            }
+        }
+        var offset = resetScroll ? 0 : _content.VerticalOffset;
+        var section = Appearance();
+        var index = _page.Children.IndexOf(previous);
+        _page.Children.RemoveAt(index);
+        _page.Children.Insert(index, section);
+        _appearanceContent = section;
+        _content.ChangeView(null, offset, null, true);
+        _content.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsActive || !ReferenceEquals(_appearanceContent, section)) return;
+            _content.ChangeView(null, offset, null, true);
+            if (focusId is not null) RestoreAppearanceFocus(section, focusId);
+        });
+    }
+
+    private static bool RestoreAppearanceFocus(DependencyObject node, string id)
+    {
+        if (node is Control { IsEnabled: true } control && AutomationProperties.GetAutomationId(control) == id)
+            return control.Focus(FocusState.Keyboard);
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(node); index++)
+            if (RestoreAppearanceFocus(VisualTreeHelper.GetChild(node, index), id)) return true;
+        return false;
     }
 
     private UIElement Appearance()
@@ -242,60 +305,80 @@ public sealed class SettingsSurface : Surface
         var tabs = UI.Wrap(6);
         foreach (var (id, key, fallback) in new[]
         {
-            ("global-preset", "Settings.Appearance.GlobalPreset", "Global Presets"),
-            ("theme", "Settings.Appearance.Theme", "Theme"),
-            ("typography", "Settings.Presentation.Fonts", "Font"),
-            ("control-style", "Settings.Presentation.ControlStyles", "Control Styles"),
+            ("presets", "Settings.Appearance.Presets", "Presets"),
+            ("style", "Settings.Appearance.VisualStyle", "Visual style"),
             ("navigation", "Settings.Appearance.Navigation", "Navigation"),
-            ("customize-buttons", "Settings.Appearance.CustomizeButtons", "Customize buttons"),
-            ("interaction", "Interaction.Settings", "Interaction"),
-            ("workspace", "Interaction.Workspace", "Workspace presets"),
+            ("buttons", "Settings.Appearance.Buttons", "Buttons"),
         })
         {
-            var tab = id;
-            tabs.Children.Add(UI.Chip(UI.T(key, fallback), _appearanceTab == tab, () =>
+            var group = id;
+            tabs.Children.Add(AppearanceControl(UI.Tab(UI.T(key, fallback), _appearanceGroup == group, () =>
             {
-                if (_appearanceTab == tab)
-                {
-                    return;
-                }
-
-                _appearanceTab = tab;
-                Render();
-            }));
+                if (_appearanceGroup == group) return;
+                _appearanceGroup = group;
+                RenderAppearance(resetScroll: true);
+            }), "group." + group));
         }
 
-        UIElement section = _appearanceTab switch
+        UIElement section = _appearanceGroup switch
         {
-            "global-preset" => GlobalPresets(),
-            "typography" => AppearanceDefinitionSection(PresentationSlots.Typography),
-            "control-style" => AppearanceDefinitionSection(PresentationSlots.ControlSkin),
-            "navigation" => NavigationSettings(),
-            "customize-buttons" => CustomizeButtonSettings(),
-            "interaction" => InteractionSettings(),
-            "workspace" => WorkspaceSettings(),
-            _ => AppearanceDefinitionSection(PresentationSlots.Theme),
+            "presets" => UI.V(18, GlobalPresets(), UI.Divider(),
+                UI.Section(UI.T("Interaction.Workspace", "Workspace presets"), null, WorkspaceSettings())),
+            "navigation" => UI.V(18, NavigationSettings(), UI.Divider(),
+                UI.Section(UI.T("Interaction.Settings", "Interaction"), null, InteractionSettings())),
+            "buttons" => AppearanceButtons(),
+            _ => AppearanceStyle(),
         };
-
-        return UI.V(12, tabs, section);
+        return UI.V(12, tabs, UI.Divider(), section);
     }
+
+    private FrameworkElement AppearanceStyle()
+    {
+        var tabs = UI.Wrap(6);
+        foreach (var (slot, key, fallback) in new[]
+        {
+            (PresentationSlots.Theme, "Settings.Appearance.Theme", "Theme"),
+            (PresentationSlots.Typography, "Settings.Presentation.Fonts", "Font"),
+            (PresentationSlots.ControlSkin, "Settings.Presentation.ControlStyles", "Control Styles"),
+        })
+        {
+            var selectedSlot = slot;
+            tabs.Children.Add(AppearanceControl(UI.Chip(UI.T(key, fallback), _appearanceStyle == selectedSlot, () =>
+            {
+                if (_appearanceStyle == selectedSlot) return;
+                _appearanceStyle = selectedSlot;
+                RenderAppearance(resetScroll: true);
+            }), "style." + selectedSlot));
+        }
+        return UI.V(12, tabs, AppearanceDefinitionSection(_appearanceStyle));
+    }
+
+    private FrameworkElement AppearanceButtons()
+    {
+        var tabs = UI.Wrap(6);
+        void Add(bool pack, string key, string fallback) => tabs.Children.Add(AppearanceControl(UI.Tab(UI.T(key, fallback), _appearancePackOverrides == pack, () =>
+        {
+            if (_appearancePackOverrides == pack) return;
+            _appearancePackOverrides = pack;
+            RenderAppearance(resetScroll: true);
+        }), "buttons." + key));
+        Add(false, "Settings.Appearance.ButtonsGeneral", "General");
+        Add(true, "Settings.Appearance.PackOverrides", "Pack overrides");
+        return UI.V(12, tabs, _appearancePackOverrides
+            ? UI.Section(UI.T("Settings.Appearance.CustomizeButtons", "Customize buttons"), null, CustomizeButtonSettings(packOnly: true))
+            : UI.V(18, UI.Section(UI.T("Customize.Figure.Title", "3D Figure"), null, FigureButtonSettings()), UI.Divider(),
+                UI.Section(UI.T("Settings.Appearance.CustomizeButtons", "Customize buttons"), null, CustomizeButtonSettings(packOnly: false))));
+    }
+
+    private void SubmitAppearancePreferences(Func<ShellNavigationConfiguration, ShellNavigationConfiguration> change) =>
+        Services.RunUserAction(Services.Root!.UpdateShellNavigationAsync(change), "SettingsSurface.AppearancePreferences",
+            UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."));
 
     private FrameworkElement WorkspaceSettings()
     {
         var root = Services.Root!;
         var current = root.ShellNavigation;
-        var panel = UI.V(10, UI.WrappedText(UI.T("Interaction.WorkspaceHelp", "Workspace presets change navigation, page size and controls without changing presentation packs."), "body"));
-        var busy = false;
-        async Task Save(ShellNavigationConfiguration next)
-        {
-            if (busy) return;
-            busy = true;
-            panel.IsHitTestVisible = false;
-            try { await root.SetShellNavigationAsync(next); }
-            finally { busy = false; Render(); }
-        }
-        void Submit(ShellNavigationConfiguration next) => Services.RunUserAction(Save(next), "Settings.Workspace",
-            UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."));
+        var panel = UI.V(10, UI.WrappedText(UI.T("Interaction.WorkspaceHelp", "Workspace presets change navigation, page size and controls without changing presentation packs. 3D Figure button preferences are independent."), "body"));
         var presets = new (string Name, WorkspaceAppearance Value)[]
         {
             (UI.T("Interaction.WorkspaceDefault", "Default"), new()),
@@ -304,18 +387,20 @@ public sealed class SettingsSurface : Surface
             (UI.T("Interaction.WorkspaceMinimal", "Minimalist"), new(Native: true, Breadcrumb: ShellVisibility.Hidden, ShowCustomize: false, Animate: false, PageSize: 24)),
         };
         var active = WorkspaceAppearance.Capture(current);
+        var choices = UI.Wrap(6);
         foreach (var (name, value) in presets)
-            panel.Children.Add(UI.Tab(name, active == value, () => Submit(value.Apply(current))));
+            choices.Children.Add(AppearanceControl(UI.Tab(name, active == value, () => SubmitAppearancePreferences(value.Apply)), "workspace." + name));
         if (current.CustomWorkspace is { } custom)
-            panel.Children.Add(UI.Tab(UI.T("Interaction.WorkspaceCustom", "Custom"), active == custom, () => Submit(custom.Apply(current))));
-        panel.Children.Add(UI.Button(UI.T("Interaction.SaveWorkspace", "Save current as Custom"),
-            () => Submit(current with { CustomWorkspace = active })));
+            choices.Children.Add(AppearanceControl(UI.Tab(UI.T("Interaction.WorkspaceCustom", "Custom"), active == custom, () => SubmitAppearancePreferences(custom.Apply)), "workspace.custom"));
+        panel.Children.Add(choices);
+        panel.Children.Add(AppearanceControl(UI.Button(UI.T("Interaction.SaveWorkspace", "Save current as Custom"),
+            () => SubmitAppearancePreferences(latest => latest with { CustomWorkspace = WorkspaceAppearance.Capture(latest) })), "workspace.save"));
         var sizes = new ComboBox { Header = UI.T("Interaction.WorkspacePageSize", "Gallery page size"), ItemsSource = Neuterradise.App.Gallery.GalleryPageSizes.Allowed, SelectedItem = current.WorkspaceGalleryPageSize };
         sizes.SelectionChanged += (_, _) =>
         {
-            if (sizes.SelectedItem is int size) Submit(current with { WorkspaceGalleryPageSize = size });
+            if (sizes.SelectedItem is int size) SubmitAppearancePreferences(latest => latest with { WorkspaceGalleryPageSize = size });
         };
-        panel.Children.Add(sizes);
+        panel.Children.Add(AppearanceControl(sizes, "workspace.page-size"));
         return panel;
     }
 
@@ -324,75 +409,95 @@ public sealed class SettingsSurface : Surface
         var root = Services.Root!;
         var current = root.ShellNavigation;
         var panel = UI.V(10);
-        var saving = false;
-        async Task Save(ShellNavigationConfiguration next)
-        {
-            if (saving) return;
-            saving = true;
-            panel.IsHitTestVisible = false;
-            try { await root.SetShellNavigationAsync(next); }
-            finally { saving = false; Render(); }
-        }
-        void Submit(ShellNavigationConfiguration next) => Services.RunUserAction(Save(next), "Settings.Interaction", UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."));
         var animation = new ToggleSwitch { Header = UI.T("Interaction.Animation", "Navigation animation"), IsOn = current.AnimateNavigation };
-        animation.Toggled += (_, _) => Submit(current with { AnimateNavigation = animation.IsOn });
-        panel.Children.Add(animation);
-        void Shortcut(string label, string value, Func<string, InteractionShortcuts> change)
+        animation.Toggled += (_, _) =>
         {
-            var combo = new ComboBox { Header = label, ItemsSource = InteractionShortcuts.Choices.Where(key => key == value || change(key).Normalize() == change(key)).Select(key => "Ctrl+" + key).ToArray() };
+            var enabled = animation.IsOn;
+            SubmitAppearancePreferences(latest => latest with { AnimateNavigation = enabled });
+        };
+        panel.Children.Add(AppearanceControl(animation, "interaction.animation"));
+        void Shortcut(string label, string value, Func<InteractionShortcuts, string, InteractionShortcuts> change)
+        {
+            var combo = new ComboBox { Header = label, ItemsSource = InteractionShortcuts.Choices.Where(key => key == value || change(current.Shortcuts, key).Normalize() == change(current.Shortcuts, key)).Select(key => "Ctrl+" + key).ToArray() };
             combo.SelectedItem = "Ctrl+" + value;
             combo.SelectionChanged += (_, _) =>
             {
-                if (combo.SelectedItem is string selected && selected.Length == 6) Submit(current with { Shortcuts = change(selected[^1].ToString()) });
+                if (combo.SelectedItem is string selected && selected.Length == 6)
+                    SubmitAppearancePreferences(latest =>
+                    {
+                        var next = change(latest.Shortcuts, selected[^1].ToString());
+                        if (next.Normalize() != next) throw new InvalidOperationException("Shortcut is no longer available.");
+                        return latest with { Shortcuts = next };
+                    });
             };
-            panel.Children.Add(combo);
+            panel.Children.Add(AppearanceControl(combo, "shortcut." + label));
         }
-        Shortcut(UI.T("Interaction.Palette", "Command palette"), current.Shortcuts.Palette, key => current.Shortcuts with { Palette = key });
-        Shortcut(UI.T("Interaction.History", "Profile history"), current.Shortcuts.History, key => current.Shortcuts with { History = key });
-        Shortcut(UI.T("Interaction.Focus", "Focus mode"), current.Shortcuts.Focus, key => current.Shortcuts with { Focus = key });
-        panel.Children.Add(UI.Button(UI.T("Common.Reset", "Reset"), () => Submit(current with { Shortcuts = new(), AnimateNavigation = true })));
+        Shortcut(UI.T("Interaction.Palette", "Command palette"), current.Shortcuts.Palette, (shortcuts, key) => shortcuts with { Palette = key });
+        Shortcut(UI.T("Interaction.History", "Profile history"), current.Shortcuts.History, (shortcuts, key) => shortcuts with { History = key });
+        Shortcut(UI.T("Interaction.Focus", "Focus mode"), current.Shortcuts.Focus, (shortcuts, key) => shortcuts with { Focus = key });
+        panel.Children.Add(AppearanceControl(UI.Button(UI.T("Settings.Interaction.Reset", "Reset shortcuts and animation"), () => SubmitAppearancePreferences(latest => latest with { Shortcuts = new(), AnimateNavigation = true })), "interaction.reset"));
         return panel;
     }
 
-    private FrameworkElement CustomizeButtonSettings()
+    private FrameworkElement FigureButtonSettings()
     {
         var root = Services.Root!;
         var panel = UI.V(12);
         var current = root.ShellNavigation;
-        var saving = false;
-        async Task Select(ShellNavigationConfiguration next)
+        void Add(string label, bool value, Func<ShellNavigationConfiguration, bool, ShellNavigationConfiguration> change)
         {
-            if (saving) return;
-            saving = true;
-            panel.IsHitTestVisible = false;
-            try { await root.SetShellNavigationAsync(next); }
-            finally { saving = false; Render(); }
+            var toggle = new ToggleSwitch { Header = label, IsOn = value,
+                OnContent = UI.T("Settings.FigureButtons.FollowPack", "Pack default"), OffContent = UI.T("Settings.Navigation.Hidden", "Hidden") };
+            toggle.Toggled += (_, _) =>
+            {
+                var selected = toggle.IsOn;
+                SubmitAppearancePreferences(latest => change(latest, selected));
+            };
+            panel.Children.Add(AppearanceControl(toggle, "toggle." + label));
         }
-        void Add(string label, bool value, bool enabled, Func<bool, ShellNavigationConfiguration> change)
+        Add(UI.T("Figure.Controls", "Controls"), current.ShowFigureControls, (latest, value) => latest with { ShowFigureControls = value });
+        Add(UI.T("Figure.ResetView", "Reset view"), current.ShowFigureReset, (latest, value) => latest with { ShowFigureReset = value });
+        panel.Children.Add(UI.WrappedText(UI.T("Settings.FigureButtons.Help", "Pack default respects the pack. Hidden removes the button on every Profile. When space is limited, buttons move to the context menu. Right-click for hidden actions; double-click resets the view."), "caption"));
+        return panel;
+    }
+
+    private FrameworkElement CustomizeButtonSettings(bool packOnly)
+    {
+        var root = Services.Root!;
+        var panel = UI.V(12);
+        var current = root.ShellNavigation;
+        void Add(string label, bool value, bool enabled, Func<ShellNavigationConfiguration, bool, ShellNavigationConfiguration> change)
         {
             var toggle = new ToggleSwitch { Header = label, IsOn = value, IsEnabled = enabled };
-            toggle.Toggled += (_, _) => Services.RunUserAction(Select(change(toggle.IsOn)),
-                "SettingsSurface.CustomizeButtons", UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."));
-            panel.Children.Add(toggle);
+            toggle.Toggled += (_, _) =>
+            {
+                var selected = toggle.IsOn;
+                SubmitAppearancePreferences(latest => change(latest, selected));
+            };
+            panel.Children.Add(AppearanceControl(toggle, "toggle." + label));
         }
-        Add(UI.T("Settings.CustomizeButtons.Show", "Show Customize buttons"), current.ShowCustomizeButtons, true,
-            value => current with { ShowCustomizeButtons = value });
-        Add(UI.T("Nav.Home", "Home"), current.ShowHomeCustomize, current.ShowCustomizeButtons,
-            value => current with { ShowHomeCustomize = value });
-        Add(UI.T("Nav.Gallery", "Gallery"), current.ShowGalleryCustomize, current.ShowCustomizeButtons,
-            value => current with { ShowGalleryCustomize = value });
-        Add(UI.T("Card.Customize", "Customize Card"), current.ShowCardCustomize, current.ShowCustomizeButtons,
-            value => current with { ShowCardCustomize = value });
-        Add(UI.T("Profile.Customize", "Customize Profile"), current.ShowProfileCustomize, current.ShowCustomizeButtons,
-            value => current with { ShowProfileCustomize = value });
-        panel.Children.Add(UI.WrappedText(UI.T("Settings.CustomizeButtons.Help", "Right-click a surface or card to customize it even when buttons are hidden."), "caption"));
+        if (!packOnly)
+        {
+            Add(UI.T("Settings.CustomizeButtons.Show", "Show Customize buttons"), current.ShowCustomizeButtons, true,
+                (latest, value) => latest with { ShowCustomizeButtons = value });
+            Add(UI.T("Nav.Home", "Home"), current.ShowHomeCustomize, current.ShowCustomizeButtons,
+                (latest, value) => latest with { ShowHomeCustomize = value });
+            Add(UI.T("Nav.Gallery", "Gallery"), current.ShowGalleryCustomize, current.ShowCustomizeButtons,
+                (latest, value) => latest with { ShowGalleryCustomize = value });
+            Add(UI.T("Card.Customize", "Customize Card"), current.ShowCardCustomize, current.ShowCustomizeButtons,
+                (latest, value) => latest with { ShowCardCustomize = value });
+            Add(UI.T("Profile.Customize", "Customize Profile"), current.ShowProfileCustomize, current.ShowCustomizeButtons,
+                (latest, value) => latest with { ShowProfileCustomize = value });
+            panel.Children.Add(UI.WrappedText(UI.T("Settings.CustomizeButtons.Help", "Right-click a surface or card to customize it even when buttons are hidden."), "caption"));
+            return panel;
+        }
         var packs = Services.Presentation.Packs.Where(pack => pack.IsUsable).ToArray();
+        panel.Children.Add(UI.WrappedText(UI.T("Settings.CustomizeButtons.PackHelp", "Pack preferences follow the active surface layout. Gallery Card follows Gallery layout. Default inherits the global surface setting."), "caption"));
         if (packs.Length == 0) return panel;
         var picker = new ComboBox { Header = UI.T("Settings.Presentation.Packs", "Packs"),
             ItemsSource = packs.Select(pack => pack.Manifest.Name + " (" + pack.PackId + ")").ToArray(), IsEnabled = current.ShowCustomizeButtons };
         picker.SelectedIndex = Math.Max(0, Array.FindIndex(packs, pack => pack.PackId == _customizePackId));
-        panel.Children.Add(picker);
-        panel.Children.Add(UI.WrappedText(UI.T("Settings.CustomizeButtons.PackHelp", "Pack preferences follow the active surface layout. Gallery Card follows Gallery layout. Default inherits the global surface setting."), "caption"));
+        panel.Children.Add(AppearanceControl(picker, "pack.picker"));
         var overrides = UI.V(6);
         panel.Children.Add(overrides);
         void RenderPack()
@@ -402,7 +507,7 @@ public sealed class SettingsSurface : Surface
             var id = packs[picker.SelectedIndex].PackId;
             _customizePackId = id;
             var preference = current.PackCustomize?.GetValueOrDefault(id) ?? new PackCustomizeVisibility();
-            void Choice(string label, bool? value, Func<bool?, PackCustomizeVisibility> change)
+            void Choice(string label, bool? value, Func<PackCustomizeVisibility, bool?, PackCustomizeVisibility> change)
             {
                 var combo = new ComboBox { Header = label, IsEnabled = current.ShowCustomizeButtons,
                     ItemsSource = new[] { UI.T("Interaction.WorkspaceDefault", "Default"), UI.T("Settings.Navigation.Visible", "Visible"), UI.T("Settings.Navigation.Hidden", "Hidden") },
@@ -411,19 +516,23 @@ public sealed class SettingsSurface : Surface
                 {
                     if (combo.SelectedIndex < 0) return;
                     bool? next = combo.SelectedIndex == 0 ? null : combo.SelectedIndex == 1;
-                    Services.RunUserAction(Select(current.WithPackCustomize(id, change(next))),
-                        "SettingsSurface.CustomizeButtons", UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."));
+                    SubmitAppearancePreferences(latest => latest.WithPackCustomize(id, change(latest.PackCustomize?.GetValueOrDefault(id) ?? new PackCustomizeVisibility(), next)));
                 };
-                overrides.Children.Add(combo);
+                overrides.Children.Add(AppearanceControl(combo, "pack." + label));
             }
-            Choice(UI.T("Nav.Home", "Home"), preference.Home, value => preference with { Home = value });
-            Choice(UI.T("Nav.Gallery", "Gallery"), preference.Gallery, value => preference with { Gallery = value });
-            Choice(UI.T("Card.Customize", "Customize Card"), preference.Card, value => preference with { Card = value });
-            Choice(UI.T("Profile.Customize", "Customize Profile"), preference.Profile, value => preference with { Profile = value });
+            Choice(UI.T("Nav.Home", "Home"), preference.Home, (pref, value) => pref with { Home = value });
+            Choice(UI.T("Nav.Gallery", "Gallery"), preference.Gallery, (pref, value) => pref with { Gallery = value });
+            Choice(UI.T("Card.Customize", "Customize Card"), preference.Card, (pref, value) => pref with { Card = value });
+            Choice(UI.T("Profile.Customize", "Customize Profile"), preference.Profile, (pref, value) => pref with { Profile = value });
         }
         picker.SelectionChanged += (_, _) => RenderPack();
         RenderPack();
         return panel;
+    }
+
+    internal void RefreshShellNavigation()
+    {
+        if (IsActive && _vm.ActiveSection == SettingsSection.Appearance) RenderAppearance();
     }
 
     private FrameworkElement NavigationSettings()
@@ -431,27 +540,17 @@ public sealed class SettingsSurface : Surface
         var root = Services.Root!;
         var current = root.ShellNavigation;
         var panel = UI.V(12);
-        var saving = false;
-        async Task Select(ShellNavigationConfiguration next)
-        {
-            if (saving) return;
-            saving = true;
-            panel.IsHitTestVisible = false;
-            try { await root.SetShellNavigationAsync(next); Render(); }
-            finally { saving = false; panel.IsHitTestVisible = true; }
-        }
-        FrameworkElement Choice(string title, IEnumerable<(string Label, bool Selected, ShellNavigationConfiguration Value)> options)
+        FrameworkElement Choice(string title, IEnumerable<(string Label, bool Selected, Func<ShellNavigationConfiguration, ShellNavigationConfiguration> Change)> options)
         {
             var row = UI.Wrap(6);
             foreach (var option in options)
-                row.Children.Add(UI.Tab(option.Label, option.Selected, () => Services.RunUserAction(
-                    Select(option.Value), "SettingsSurface.Navigation", UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."))));
+                row.Children.Add(AppearanceControl(UI.Tab(option.Label, option.Selected, () => SubmitAppearancePreferences(option.Change)), "navigation." + title + "." + option.Label));
             return UI.V(4, UI.Text(title, "control"), row);
         }
         panel.Children.Add(Choice(UI.T("Settings.Navigation.Mode", "Navigator mode"), new[]
         {
-            (UI.T("Nav.Recovery", "Native navigation"), current.Native, current with { Native = true }),
-            (UI.T("Nav.CustomNavigation", "Custom navigation"), !current.Native, current with { Native = false }),
+            (UI.T("Nav.Recovery", "Native navigation"), current.Native, (Func<ShellNavigationConfiguration, ShellNavigationConfiguration>)(latest => latest with { Native = true })),
+            (UI.T("Nav.CustomNavigation", "Custom navigation"), !current.Native, (Func<ShellNavigationConfiguration, ShellNavigationConfiguration>)(latest => latest with { Native = false })),
         }));
         string Label(ShellVisibility value) => value switch
         {
@@ -460,30 +559,36 @@ public sealed class SettingsSurface : Surface
             _ => UI.T("Settings.Navigation.Visible", "Visible"),
         };
         panel.Children.Add(Choice(UI.T("Settings.Navigation.Navigator", "Navigator visibility"),
-            Enum.GetValues<ShellVisibility>().Select(value => (Label(value), current.Navigator == value, current with { Navigator = value }))));
+            Enum.GetValues<ShellVisibility>().Select(value => (Label(value), current.Navigator == value, (Func<ShellNavigationConfiguration, ShellNavigationConfiguration>)(latest => latest with { Navigator = value })))));
         panel.Children.Add(Choice(UI.T("Settings.Navigation.Breadcrumb", "Breadcrumb visibility"),
-            Enum.GetValues<ShellVisibility>().Select(value => (Label(value), current.Breadcrumb == value, current with { Breadcrumb = value }))));
+            Enum.GetValues<ShellVisibility>().Select(value => (Label(value), current.Breadcrumb == value, (Func<ShellNavigationConfiguration, ShellNavigationConfiguration>)(latest => latest with { Breadcrumb = value })))));
         panel.Children.Add(Choice(UI.T("Settings.Navigation.Switch", "Navigator switch visibility"), new[]
         {
-            (Label(ShellVisibility.Visible), !current.HideSwitch, current with { HideSwitch = false }),
-            (Label(ShellVisibility.Hidden), current.HideSwitch, current with { HideSwitch = true }),
+            (Label(ShellVisibility.Visible), !current.HideSwitch, (Func<ShellNavigationConfiguration, ShellNavigationConfiguration>)(latest => latest with { HideSwitch = false })),
+            (Label(ShellVisibility.Hidden), current.HideSwitch, (Func<ShellNavigationConfiguration, ShellNavigationConfiguration>)(latest => latest with { HideSwitch = true })),
         }));
-        panel.Children.Add(UI.WrappedText(UI.T("Settings.Navigation.Recovery", "Move the pointer to the dock edge for Auto-hide. F10 reveals hidden navigation; Escape toggles temporary visibility. Ctrl + , opens Settings. Settings and Import keep native navigation accessible."), "caption"));
+        panel.Children.Add(UI.WrappedText(UI.T("Settings.Navigation.Recovery", "Move the pointer to the dock edge for Auto-hide. F10 reveals hidden navigation; Escape toggles temporary visibility. Ctrl + , opens Settings. Settings and Import always keep navigation visible; F10 restores native navigation when custom navigation is active."), "caption"));
         return panel;
     }
 
     private FrameworkElement GlobalPresets()
     {
         var session = Services.Presentation.BeginPreview(PresentationContext.Global);
+        var packs = session.CompatibleGlobalPresets();
+        var slots = PresentationSlots.All.Where(slot => slot.Kind is not null && (slot.AllowsScope(ScopeKind.Global) || slot.AllowsScope(ScopeKind.Surface))).Select(slot => slot.Id).ToArray();
+        var baseline = slots.Select(slot => session.Resolve(slot).Definition).ToArray();
+        session.Cancel();
         var choices = UI.Wrap(8);
-        foreach (var pack in session.CompatibleGlobalPresets())
+        foreach (var pack in packs)
         {
             var id = pack.PackId;
             var name = pack.Origin == PackOrigin.BuiltIn ? "Naut" : pack.Manifest.Name;
-            choices.Children.Add(UI.Button(name, () => Services.RunUserAction(ApplyGlobalPresetAsync(id, name),
-                "SettingsSurface.ApplyGlobalPreset", UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed.")), ButtonKind.Secondary));
+            var preview = Services.Presentation.BeginPreview(PresentationContext.Global);
+            var selected = preview.TrySelectGlobalPreset(id) && slots.Select(slot => preview.Resolve(slot).Definition).SequenceEqual(baseline);
+            preview.Cancel();
+            choices.Children.Add(AppearanceControl(UI.Tab(name, selected, () => Services.RunUserAction(ApplyGlobalPresetAsync(id, name),
+                "SettingsSurface.ApplyGlobalPreset", UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."))), "preset." + id));
         }
-        session.Cancel();
         return UI.Section(UI.T("Settings.Appearance.GlobalPreset", "Global Presets"),
             UI.T("Settings.Appearance.GlobalPreset.Desc", "Apply coordinated global appearance defaults while preserving individual Profile overrides and media."), choices);
     }

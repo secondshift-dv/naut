@@ -29,7 +29,7 @@ public sealed partial class ProductRoot
 
     private bool ToggleFocusMode()
     {
-        if (!NavigationScenePlan.SupportsRoute(_services.Navigation.CurrentRoute)) return false;
+        if (!NavigationScenePlan.AllowsChromeHiding(_services.Navigation.CurrentRoute)) return false;
         _focusMode = !_focusMode;
         foreach (var gallery in _topLevel.Values.OfType<GallerySurface>()) gallery.RefreshCustomizeVisibility();
         ApplyNavigationScene();

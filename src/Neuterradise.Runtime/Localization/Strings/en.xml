@@ -2261,9 +2261,17 @@
     <sys:String x:Key="Settings.Navigation.Visible">Visible</sys:String>
     <sys:String x:Key="Settings.Navigation.AutoHide">Auto-hide</sys:String>
     <sys:String x:Key="Settings.Navigation.Hidden">Hidden</sys:String>
-    <sys:String x:Key="Settings.Navigation.Recovery">Move the pointer to the dock edge for Auto-hide. F10 reveals hidden navigation; Escape toggles temporary visibility. Settings and Import keep native navigation accessible. Ctrl + , opens Settings.</sys:String>
+    <sys:String x:Key="Settings.Navigation.Recovery">Move the pointer to the dock edge for Auto-hide. F10 reveals hidden navigation; Escape toggles temporary visibility. Ctrl + , opens Settings. Settings and Import always keep navigation visible; F10 restores native navigation when custom navigation is active.</sys:String>
     <sys:String x:Key="Customize.ProfileLayout.PreserveComposition">Maintain composition</sys:String>
     <sys:String x:Key="Settings.Appearance.CustomizeButtons">Customize buttons</sys:String>
+    <sys:String x:Key="Settings.Appearance.Presets">Presets</sys:String>
+    <sys:String x:Key="Settings.Appearance.VisualStyle">Visual style</sys:String>
+    <sys:String x:Key="Settings.Appearance.Buttons">Buttons</sys:String>
+    <sys:String x:Key="Settings.Appearance.ButtonsGeneral">General</sys:String>
+    <sys:String x:Key="Settings.Appearance.PackOverrides">Pack overrides</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.FollowPack">Pack default</sys:String>
+    <sys:String x:Key="Settings.Interaction.Reset">Reset shortcuts and animation</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.Help">Pack default respects the pack. Hidden removes the button on every Profile. When space is limited, buttons move to the context menu. Right-click for hidden actions; double-click resets the view.</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Show">Show Customize buttons</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Help">Right-click a surface or card to customize it even when buttons are hidden.</sys:String>
     <sys:String x:Key="Gallery.OpenProfile">Open Profile</sys:String>
@@ -2328,7 +2336,7 @@
     <sys:String x:Key="Interaction.WorkspaceCollector">Collector</sys:String>
     <sys:String x:Key="Interaction.WorkspaceCustom">Custom</sys:String>
     <sys:String x:Key="Interaction.WorkspaceDefault">Default</sys:String>
-    <sys:String x:Key="Interaction.WorkspaceHelp">Workspace presets change navigation, page size and controls without changing presentation packs.</sys:String>
+    <sys:String x:Key="Interaction.WorkspaceHelp">Workspace presets change navigation, page size and controls without changing presentation packs. 3D Figure button preferences are independent.</sys:String>
     <sys:String x:Key="Interaction.WorkspaceMinimal">Minimalist</sys:String>
     <sys:String x:Key="Interaction.WorkspacePageSize">Gallery page size</sys:String>
     <sys:String x:Key="Interaction.AllMedia">All media</sys:String>

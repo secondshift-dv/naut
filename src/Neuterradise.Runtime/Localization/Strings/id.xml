@@ -2261,9 +2261,17 @@
     <sys:String x:Key="Settings.Navigation.Visible">Tampil</sys:String>
     <sys:String x:Key="Settings.Navigation.AutoHide">Sembunyi otomatis</sys:String>
     <sys:String x:Key="Settings.Navigation.Hidden">Tersembunyi</sys:String>
-    <sys:String x:Key="Settings.Navigation.Recovery">Arahkan penunjuk ke tepi navigator untuk sembunyi otomatis. F10 menampilkan navigasi; Escape mengubah visibilitas sementara. Pengaturan dan Impor tetap menyediakan navigasi native. Ctrl + , membuka Pengaturan.</sys:String>
+    <sys:String x:Key="Settings.Navigation.Recovery">Arahkan penunjuk ke tepi dock untuk menampilkan navigasi sembunyi otomatis. F10 menampilkan navigasi tersembunyi; Escape mengubah visibilitas sementara. Pengaturan dan Impor selalu menampilkan navigasi; F10 memulihkan navigasi native saat navigasi kustom aktif. Ctrl + , membuka Pengaturan.</sys:String>
     <sys:String x:Key="Customize.ProfileLayout.PreserveComposition">Pertahankan komposisi</sys:String>
     <sys:String x:Key="Settings.Appearance.CustomizeButtons">Tombol Customize</sys:String>
+    <sys:String x:Key="Settings.Appearance.Presets">Preset</sys:String>
+    <sys:String x:Key="Settings.Appearance.VisualStyle">Gaya visual</sys:String>
+    <sys:String x:Key="Settings.Appearance.Buttons">Tombol</sys:String>
+    <sys:String x:Key="Settings.Appearance.ButtonsGeneral">Umum</sys:String>
+    <sys:String x:Key="Settings.Appearance.PackOverrides">Override per-pack</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.FollowPack">Ikuti pack</sys:String>
+    <sys:String x:Key="Settings.Interaction.Reset">Reset pintasan dan animasi</sys:String>
+    <sys:String x:Key="Settings.FigureButtons.Help">Ikuti pack menggunakan visibilitas pack. Tersembunyi menghilangkan tombol di semua Profile. Jika ruang terbatas, tindakan tersedia lewat klik kanan; klik ganda mengatur ulang tampilan.</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Show">Tampilkan tombol Customize</sys:String>
     <sys:String x:Key="Settings.CustomizeButtons.Help">Klik kanan area atau kartu untuk membuka Customize meskipun tombol disembunyikan.</sys:String>
     <sys:String x:Key="Gallery.OpenProfile">Buka Profile</sys:String>
@@ -2328,7 +2336,7 @@
     <sys:String x:Key="Interaction.WorkspaceCollector">Kolektor</sys:String>
     <sys:String x:Key="Interaction.WorkspaceCustom">Kustom</sys:String>
     <sys:String x:Key="Interaction.WorkspaceDefault">Bawaan</sys:String>
-    <sys:String x:Key="Interaction.WorkspaceHelp">Preset ruang kerja mengubah navigasi, ukuran halaman, dan kontrol tanpa mengubah pack presentasi.</sys:String>
+    <sys:String x:Key="Interaction.WorkspaceHelp">Preset ruang kerja mengubah navigasi, ukuran halaman, dan kontrol tanpa mengubah pack presentasi. Pengaturan tombol 3D Figure tetap independen.</sys:String>
     <sys:String x:Key="Interaction.WorkspaceMinimal">Minimalis</sys:String>
     <sys:String x:Key="Interaction.WorkspacePageSize">Ukuran halaman Gallery</sys:String>
     <sys:String x:Key="Interaction.AllMedia">Seluruh media</sys:String>

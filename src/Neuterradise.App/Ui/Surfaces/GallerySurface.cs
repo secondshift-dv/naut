@@ -246,7 +246,9 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         // Gallery owns the envelope; each Profile card owns its aspect and composition.
         var viewportWidth = Math.Max(180, _field.ActualWidth > 0 ? _field.ActualWidth : _root.ActualWidth);
         var viewportHeight = Math.Max(240, _field.ActualHeight > 0 ? _field.ActualHeight : 540);
-        var availableWidth = Math.Max(120, viewportWidth - (2 * UI.PagePadding(viewportWidth)) - 12);
+        var availableWidth = _layout.Responsive?.Proportional == true
+            ? Math.Max(1, (_field.ActualWidth > 0 ? _field.ActualWidth : viewportWidth) - 2 * UI.PagePadding(_root.ActualWidth) - 12)
+            : Math.Max(120, viewportWidth - 2 * UI.PagePadding(viewportWidth) - 12);
         var (columns, width) = _layout.GridGeometry(availableWidth, _vm.Cards.Count);
         var fixedSlot = _layout.Scene?.FixedSlot == true;
         if (_layout.Primitive == CollectionPrimitives.Carousel)
@@ -256,7 +258,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         var requestedHeight = _layout.ItemAspect is { } containerAspect
             ? width / Math.Max(0.3, containerAspect)
             : _layout.RowHeight;
-        var rowHeight = (fixedSlot ? requestedHeight :
+        var rowHeight = (fixedSlot || _layout.Responsive?.Proportional == true && _layout.ItemAspect is not null ? requestedHeight :
             Math.Min(Math.Max(120, requestedHeight), Math.Max(160, viewportHeight * 0.52))) + VisibleCardActionHeight;
 
         var columnLimit = _layout.Responsive is not null ? columns : _layout.MaxColumns;

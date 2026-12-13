@@ -4,7 +4,7 @@ Naut separates collection data from presentation choices. You can change how Hom
 
 ## Appearance
 
-**Settings → Appearance** is where users select the installed Theme, Typography and Control Style. Naut provides three curated primary themes (Obsidian, Logbook, Foundry) and three distinct built-in Control Styles. **Settings → Presentation** opens on **Packs / Advanced** for pack installation and management. The other tabs list individual presentation resources.
+**Settings → Appearance** is where users select the installed Theme, Typography and Control Style. Appearance groups controls into Presets, Visual style, Navigation and Buttons. Naut provides three curated primary themes (Obsidian, Logbook, Foundry) and three distinct built-in Control Styles. **Settings → Presentation** opens on **Packs / Advanced** for pack installation and management. The other tabs list individual presentation resources.
 
 Use the contextual **Customize** action on Home, Gallery, Cards or Profiles to apply layout, frame, backdrop and effect choices to the relevant surface. The built-in Home, Spotlight, Profile, Card, Media and Gallery categories each offer three curated alternatives. Saved legacy selections resolve through compatibility mappings; installed-pack selections remain independent when their definitions are available.
 
@@ -14,9 +14,9 @@ Naut v0.0.47 adds Presentation Contract 5. Compatible packs can independently st
 
 ## Navigation
 
-Open **Settings > Appearance > Navigation** to select Native or Custom mode, set Navigator and Breadcrumb visibility (Visible, Auto-hide or Hidden), and show or hide the Navigator switch independently. F10 reveals hidden chrome; Esc toggles temporary visibility; Ctrl + , opens Settings directly. Import and Settings retain native navigation. Dialogs and editors have priority over recovery shortcuts.
+Open **Settings > Appearance > Navigation** to select Native or Custom mode, set Navigator and Breadcrumb visibility (Visible, Auto-hide or Hidden), and show or hide the Navigator switch independently. F10 reveals hidden chrome; Esc toggles temporary visibility; Ctrl + , opens Settings directly. Compatible Contract 5 packs can opt Import and Settings into docked or overlay Custom navigation; these protected routes keep navigation visible and reserve space for native controls. Dialogs and editors have priority over recovery shortcuts.
 
-Open **Settings > Appearance > Customize buttons** to control visibility globally, by surface, or by active layout pack. Gallery Card follows the active Gallery layout pack. Default inherits the global surface setting; the global master takes precedence. Right-click, Shift+F10 or the Menu key still opens contextual actions when buttons are hidden. Customize also offers in-session Undo, Redo, Before/After comparison, and compact or wide preview bounds.
+Open **Settings > Appearance > Buttons** to control visibility globally, by surface, or by active layout pack. Gallery Card follows the active Gallery layout pack. Default inherits the global surface setting; the global master takes precedence. Right-click, Shift+F10 or the Menu key still opens contextual actions when buttons are hidden. Customize also offers in-session Undo, Redo, Before/After comparison, and compact or wide preview bounds.
 
 ## Select from pack
 

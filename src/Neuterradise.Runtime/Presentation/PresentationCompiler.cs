@@ -534,14 +534,15 @@ public sealed partial class PresentationCompiler
             }
         }
         GalleryResponsivePlan? responsive = null;
-        if (Contract5Object(spec, context, "responsive", "referenceWidth", "narrowWidth", "narrowMaxColumns") is { } responsiveSpec)
+        if (Contract5Object(spec, context, "responsive", "referenceWidth", "narrowWidth", "narrowMaxColumns", "columnSizing") is { } responsiveSpec)
         {
             if (primitive is not (CollectionPrimitives.Grid or CollectionPrimitives.UniformGrid or CollectionPrimitives.AdaptiveWall or CollectionPrimitives.Shelves))
                 context.Error("responsive", "Responsive column geometry requires a grid or shelf.");
             var columns = context.Number(responsiveSpec, "narrowMaxColumns", 2, 1, 16);
             if (columns != Math.Truncate(columns)) context.Error("responsive.narrowMaxColumns", "Expected an integer.");
             responsive = new(context.Number(responsiveSpec, "referenceWidth", 1200, 800, 1920),
-                context.Number(responsiveSpec, "narrowWidth", 760, 320, 1200), (int)columns);
+                context.Number(responsiveSpec, "narrowWidth", 760, 320, 1200), (int)columns,
+                context.Enum(responsiveSpec, "columnSizing", ["stable", "proportional"], "stable") == "proportional");
         }
         return new GalleryLayoutPlan(
             primitive,
@@ -706,7 +707,8 @@ public sealed partial class PresentationCompiler
         }
 
         LiveMetadataPresentationPlan? liveMetadata = null;
-        if (Contract5Object(spec, context, "liveMetadata", "scrim", "labels", "dimensionsColor", "durationColor", "typeColor") is { } live)
+        if (Contract5Object(spec, context, "liveMetadata", "scrim", "labels", "dimensionsColor", "durationColor", "typeColor",
+                "dimensionsValueColor", "durationValueColor", "typeValueColor") is { } live)
         {
             if (placement != "live-overlay") context.Error("liveMetadata", "Live metadata styling requires live-overlay.");
             foreach (var key in new[] { "scrim", "labels" })
@@ -714,7 +716,8 @@ public sealed partial class PresentationCompiler
                     context.Error("liveMetadata." + key, "Expected a boolean.");
             string? Color(string key) => live.TryGetProperty(key, out _) ? context.Color(live, key, "token:onMediaPrimary") : null;
             liveMetadata = new(context.Bool(live, "scrim", true), context.Bool(live, "labels", false),
-                Color("dimensionsColor"), Color("durationColor"), Color("typeColor"));
+                Color("dimensionsColor"), Color("durationColor"), Color("typeColor"),
+                Color("dimensionsValueColor"), Color("durationValueColor"), Color("typeValueColor"));
         }
 
         return new ProfileMediaLayoutPlan(new MediaLayoutDefinition(
@@ -755,6 +758,7 @@ public sealed partial class PresentationCompiler
                 Visuals = ReadComponentVisuals(spec, context, media: true),
                 ShowDecorativeHeart = context.Bool(spec, "showDecorativeHeart", true),
                 LiveMetadata = liveMetadata,
+                MediaActions = ReadMediaActions(spec, context),
                 Aperture = ReadAperture(spec, context),
                 ArtworkOverlayPath = artworkOverlayPath,
                 ArtworkOverlayIdentity = artworkOverlayIdentity,

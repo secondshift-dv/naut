@@ -286,6 +286,9 @@ public sealed partial class CustomizationCenter
                 visuals: profilePlan.Visuals, presentation: profilePlan.Identity);
         }
 
+        var figureSettings = _services.Root?.ShellNavigation;
+        _profilePreviewFigure.ApplyButtonPreferences(_figureEditorOpen || figureSettings?.ShowFigureControls != false,
+            _figureEditorOpen || figureSettings?.ShowFigureReset != false);
         _profilePreviewFigure.ApplyPresentation(_figureEditorOpen ? null : profilePlan.Figure);
         var figurePreview = UpdateFigurePreviewSource();
         _profilePreviewHeader.Apply(new ProfileHeaderViewState(

@@ -101,7 +101,11 @@ public sealed partial class ResourceGovernor : IDisposable
     private bool _windowMinimized;
     private bool _reducedMotion;
     private bool _memoryPressure;
+    private bool _lowPresentationHeadroom;
     private int _importPressure;
+    private int _presentationWork;
+    private long _presentationWorkUntil;
+    public static readonly TimeSpan PresentationWorkHold = TimeSpan.FromMilliseconds(1600);
     private int _foregroundDiskWork;
     public const long TransferThrottleQuantumBytes = 4L * 1024 * 1024;
     private const int ObservationMilliseconds = 1000;
@@ -140,8 +144,8 @@ public sealed partial class ResourceGovernor : IDisposable
 
         _systemTimer = startTimer;
         _interactionTimer = new Timer(_ => SettleInteraction(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-        // Memory pressure needs periodic sampling, but interaction expiration has an exact
-        // deadline. Idle work no longer wakes the governor four times per second.
+        // Memory pressure needs periodic sampling, but interaction and import settlement use
+        // exact deadlines without an additional idle polling loop.
         _timer = new Timer(_ => Tick(), null,
             startTimer ? TimeSpan.FromSeconds(2) : Timeout.InfiniteTimeSpan,
             startTimer ? TimeSpan.FromSeconds(2) : Timeout.InfiniteTimeSpan);
@@ -166,7 +170,7 @@ public sealed partial class ResourceGovernor : IDisposable
 
     public ResourceLimits BackgroundLimits { get; }
 
-    /// <summary>Raised (on a pool thread) when the mode, presentation tier, or primary-video eligibility changes.</summary>
+    /// <summary>Raised outside the state lock on caller or timer threads when resource eligibility changes.</summary>
     public event EventHandler? Changed;
 
     /// <summary>Raised when memory pressure asks bounded caches to shed.</summary>
@@ -196,14 +200,39 @@ public sealed partial class ResourceGovernor : IDisposable
         get { lock (_sync) return (_tier is PresentationTier.Full or PresentationTier.Reduced) && !_memoryPressure; }
     }
 
+    public int GetVideoDecoderLimit(bool bannerPair)
+    {
+        lock (_sync)
+            return _memoryPressure ? 0 : _tier switch
+            {
+                PresentationTier.Full => 2,
+                PresentationTier.Reduced => bannerPair ? 2 : 1,
+                _ => 0,
+            };
+    }
+
+    public bool IsPresentationConstrained
+    {
+        get { lock (_sync) return _tier != PresentationTier.Full || IsScrolling || _importPressure > 0 || _presentationWork > 0 || _presentationWorkUntil != 0; }
+    }
+
     public int DecorativeImageLimit
     {
         get
         {
             lock (_sync)
-                return _tier != PresentationTier.Full || _memoryPressure || IsScrolling ? 0
-                    : Volatile.Read(ref _importPressure) > 0 ? 1
-                    : _mode == InteractionMode.ForegroundInteractive ? 2 : 4;
+                return _memoryPressure || _tier is PresentationTier.Fallback or PresentationTier.Suspended ? 0
+                    : _tier == PresentationTier.Reduced || _importPressure > 0 || _presentationWork > 0 || _presentationWorkUntil != 0 || _mode == InteractionMode.ForegroundInteractive ? 2 : 4;
+        }
+    }
+
+    public int SceneMotionLimit
+    {
+        get
+        {
+            lock (_sync)
+                return _memoryPressure || _tier is PresentationTier.Fallback or PresentationTier.Suspended ? 0
+                    : _tier == PresentationTier.Reduced ? 4 : 8;
         }
     }
 
@@ -240,11 +269,14 @@ public sealed partial class ResourceGovernor : IDisposable
 
     private void ScheduleInteractionWakeLocked()
     {
-        if (!_systemTimer || _disposed || _mode != InteractionMode.ForegroundInteractive
-            || _interactionWakeAt != 0) return;
-
+        if (!_systemTimer || _disposed) return;
+        var deadline = _mode == InteractionMode.ForegroundInteractive ? _interactiveUntil : 0;
+        if (_presentationWorkUntil != 0 && (deadline == 0 || _presentationWorkUntil < deadline))
+            deadline = _presentationWorkUntil;
+        // An earlier wake can settle or rearm the next deadline without resetting the timer on each scroll.
+        if (deadline == 0 || (_interactionWakeAt != 0 && _interactionWakeAt <= deadline)) return;
         var now = _clock();
-        var dueMilliseconds = Math.Max(1, _interactiveUntil - now);
+        var dueMilliseconds = Math.Max(1, deadline - now);
         _interactionWakeAt = now + dueMilliseconds;
         _interactionTimer.Change(TimeSpan.FromMilliseconds(dueMilliseconds), Timeout.InfiniteTimeSpan);
     }
@@ -292,7 +324,7 @@ public sealed partial class ResourceGovernor : IDisposable
         }
     }
 
-    internal void UpdateMemoryPressure(bool memoryPressure, long workingSetBytes)
+    internal void UpdateMemoryPressure(bool memoryPressure, long workingSetBytes, bool lowPresentationHeadroom = false)
     {
         bool changed;
         lock (_sync)
@@ -301,6 +333,7 @@ public sealed partial class ResourceGovernor : IDisposable
             var eligibilityChanged = previousMemoryPressure != memoryPressure && _tier == PresentationTier.Reduced;
             _workingSet = Math.Max(0, workingSetBytes);
             _memoryPressure = memoryPressure;
+            _lowPresentationHeadroom = lowPresentationHeadroom || memoryPressure;
             changed = Recompute(previousMemoryPressure) || eligibilityChanged;
         }
 
@@ -310,12 +343,36 @@ public sealed partial class ResourceGovernor : IDisposable
         }
     }
 
-    public IDisposable EnterImportPressure()
+    public IDisposable EnterImportPressure() => EnterPresentationWork(import: true);
+
+    public IDisposable EnterPresentationWork() => EnterPresentationWork(import: false);
+
+    private IDisposable EnterPresentationWork(bool import)
     {
-        if (Interlocked.Increment(ref _importPressure) == 1) RaiseChanged();
+        bool changed;
+        lock (_sync)
+        {
+            changed = _importPressure + _presentationWork == 0;
+            if (import) changed |= ++_importPressure == 1;
+            else _presentationWork++;
+            _presentationWorkUntil = 0;
+        }
+        if (changed) RaiseChanged();
         return new Scope(() =>
         {
-            if (Interlocked.Decrement(ref _importPressure) == 0) RaiseChanged();
+            bool ended;
+            lock (_sync)
+            {
+                ended = import && --_importPressure == 0;
+                if (!import) _presentationWork--;
+                if (_importPressure + _presentationWork == 0)
+                {
+                    ended = true;
+                    _presentationWorkUntil = _clock() + (long)PresentationWorkHold.TotalMilliseconds;
+                    ScheduleInteractionWakeLocked();
+                }
+            }
+            if (ended) RaiseChanged();
         });
     }
 
@@ -415,21 +472,28 @@ public sealed partial class ResourceGovernor : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
 
-        TaskCompletionSource<ResourcePermit> waiter;
+        TaskCompletionSource<ResourcePermit>? waiter = null;
+        ResourcePermit? permit = null;
+        bool changed;
         lock (_sync)
         {
-            Recompute();
+            changed = Recompute();
             var state = _classes[resourceClass];
             if (state.Waiting.Count == 0 && state.Active < CurrentLimit(resourceClass))
             {
                 state.Active++;
-                return ValueTask.FromResult(new ResourcePermit(this, resourceClass));
+                permit = new ResourcePermit(this, resourceClass);
             }
-
-            waiter = new TaskCompletionSource<ResourcePermit>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (foreground && resourceClass == ResourceClass.CpuHeavy) state.Waiting.AddFirst(waiter);
-            else state.Waiting.AddLast(waiter);
+            else
+            {
+                waiter = new TaskCompletionSource<ResourcePermit>(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (foreground && resourceClass == ResourceClass.CpuHeavy) state.Waiting.AddFirst(waiter);
+                else state.Waiting.AddLast(waiter);
+            }
         }
+        if (changed) RaiseChanged();
+        if (permit is not null) return ValueTask.FromResult(permit);
+        Debug.Assert(waiter is not null);
 
         if (cancellationToken.CanBeCanceled)
         {
@@ -456,20 +520,20 @@ public sealed partial class ResourceGovernor : IDisposable
 
     public bool TryAcquire(ResourceClass resourceClass, out ResourcePermit? permit)
     {
+        bool changed;
         lock (_sync)
         {
-            Recompute();
+            changed = Recompute();
             var state = _classes[resourceClass];
             if (state.Waiting.Count == 0 && state.Active < CurrentLimit(resourceClass))
             {
                 state.Active++;
                 permit = new ResourcePermit(this, resourceClass);
-                return true;
             }
+            else permit = null;
         }
-
-        permit = null;
-        return false;
+        if (changed) RaiseChanged();
+        return permit is not null;
     }
 
     public int CurrentLimit(ResourceClass resourceClass) => LimitFor(resourceClass, _mode, _memoryPressure);
@@ -571,9 +635,18 @@ public sealed partial class ResourceGovernor : IDisposable
                 ? Math.Max(256L * 1024 * 1024, (long)(available * 0.85))
                 : long.MaxValue;
             var pressure = workingSet >= headroomThreshold || systemPressure;
-            bool raiseTrim;
-            lock (_sync) raiseTrim = pressure && !_memoryPressure;
-            UpdateMemoryPressure(pressure, workingSet);
+            bool raiseTrim, lowHeadroom;
+            lock (_sync)
+            {
+                raiseTrim = pressure && !_memoryPressure;
+                // Reduce visual work before the existing hard memory stop, with hysteresis for recovery.
+                var processFraction = _lowPresentationHeadroom ? 0.82 : 0.88;
+                var systemFraction = _lowPresentationHeadroom ? 0.85 : 0.90;
+                lowHeadroom = workingSet >= headroomThreshold * processFraction
+                    || (info.HighMemoryLoadThresholdBytes > 0
+                        && info.MemoryLoadBytes >= info.HighMemoryLoadThresholdBytes * systemFraction);
+            }
+            UpdateMemoryPressure(pressure, workingSet, lowHeadroom);
 
             if (raiseTrim)
             {
@@ -591,6 +664,7 @@ public sealed partial class ResourceGovernor : IDisposable
         var previousMode = _mode;
         var previousPressure = previousMemoryPressure ?? _memoryPressure;
         var now = _clock();
+        var wasScrolling = IsScrolling;
         if (IsScrolling && now >= _interactiveUntil)
         {
             IsScrolling = false;
@@ -606,11 +680,13 @@ public sealed partial class ResourceGovernor : IDisposable
                 ? PresentationTier.Fallback
                 : !_windowActive
                     ? PresentationTier.Fallback
-                    : _memoryPressure
+                    : _memoryPressure || _lowPresentationHeadroom
                         ? PresentationTier.Reduced
                         : PresentationTier.Full;
 
-        var changed = mode != _mode || tier != _tier;
+        var decorationSettled = _presentationWorkUntil != 0 && now >= _presentationWorkUntil;
+        if (decorationSettled) _presentationWorkUntil = 0;
+        var changed = mode != _mode || tier != _tier || decorationSettled || wasScrolling != IsScrolling;
         _mode = mode;
         _tier = tier;
         // Covers both direct interaction and a foreground window being restored

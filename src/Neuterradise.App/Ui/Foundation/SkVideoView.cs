@@ -363,12 +363,16 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
             {
                 _reconcilePending = false;
                 var governor = ResourceGovernor.Shared;
-                var capacity = Volatile.Read(ref _shutdown) != 0 || governor.IsMemoryPressure ? 0
-                    : governor.Tier == PresentationTier.Full ? 2 : governor.Tier == PresentationTier.Reduced ? 1 : 0;
-                var ordered = Decoders.Values.Where(decoder => !decoder.Completed && !decoder.Retired
+                var tier = governor.Tier;
+                var candidates = Decoders.Values.Where(decoder => !decoder.Completed && !decoder.Retired
                     && (decoder.Priority != VideoPurpose.Hover || governor.IsHoverVideoAllowed)
-                    && (decoder.Priority is VideoPurpose.Playback or VideoPurpose.Primary or VideoPurpose.Hover || decoder.Still || governor.Tier == PresentationTier.Full))
-                    .OrderBy(decoder => decoder.Priority).ThenByDescending(decoder => decoder.Running).Take(capacity).ToArray();
+                    && (decoder.Priority is VideoPurpose.Playback or VideoPurpose.Primary or VideoPurpose.Secondary or VideoPurpose.Hover || decoder.Still || tier == PresentationTier.Full))
+                    .OrderBy(decoder => decoder.Priority).ThenByDescending(decoder => decoder.Running).ToArray();
+                // Reduced reserves the second distinct decoder for a pair of Banner sources only.
+                var bannerPair = candidates.Length >= 2 && candidates.Take(2).All(decoder => decoder.IsBanner);
+                var capacity = Volatile.Read(ref _shutdown) != 0 ? 0 : governor.GetVideoDecoderLimit(bannerPair);
+                var ordered = candidates.Take(capacity).ToArray();
+                foreach (var decoder in ordered) decoder.SetReducedPublication(governor.IsPresentationConstrained && decoder.IsBanner);
                 foreach (var decoder in Decoders.Values.ToArray())
                     if (decoder.Running && !ordered.Contains(decoder)) decoder.Suspend();
                 foreach (var decoder in ordered) decoder.Start();
@@ -399,6 +403,7 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         private bool _retired;
         private bool _running;
         private bool _completed;
+        private volatile bool _reducedPublication;
         private int _epoch;
         private Task? _worker;
         private TimeSpan _resumePosition;
@@ -408,6 +413,26 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
         public bool Completed => _completed;
         public bool Retired => _retired;
         public VideoPurpose Priority => _views.Length == 0 ? VideoPurpose.Backdrop : _views.Min(view => view.Purpose);
+        public bool IsBanner => !key.Still && (Priority is VideoPurpose.Primary or VideoPurpose.Secondary);
+        public void SetReducedPublication(bool reduced)
+        {
+            if (_reducedPublication == reduced) return;
+            _reducedPublication = reduced;
+            lock (_processLock)
+                if (_process is { } process) ApplyDecoderPriority(process);
+        }
+
+        private void ApplyDecoderPriority(Process process)
+        {
+            try
+            {
+                process.PriorityClass = _reducedPublication ? ProcessPriorityClass.BelowNormal : ProcessPriorityClass.Normal;
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+            {
+                // Process exit and OS policy can race a presentation budget transition.
+            }
+        }
 
         public void Attach(SkVideoView view)
         {
@@ -542,6 +567,7 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
                     return;
                 }
                 _process = process;
+                if (_reducedPublication) ApplyDecoderPriority(process);
             }
             Task? errorDrain = null;
             Task? audio = null;
@@ -594,6 +620,13 @@ public sealed class SkVideoView : SKCanvasElement, IDisposable
                             }
                         }
                         var presentationTime = TimeSpan.FromSeconds(frameIndex++ / (double)FramesPerSecond);
+                        // Keep the shared decoder and timeline alive across quality changes; skip alternate UI publications.
+                        if (_reducedPublication && frameIndex > 1 && (frameIndex & 1) == 0)
+                        {
+                            spare = bitmap;
+                            accepted = true;
+                            continue;
+                        }
                         await UiDispatch.InvokeAsync(() =>
                         {
                             if (_retired || epoch != _epoch || cancellationToken.IsCancellationRequested) return;

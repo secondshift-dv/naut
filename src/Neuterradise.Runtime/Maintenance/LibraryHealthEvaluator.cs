@@ -69,6 +69,7 @@ public sealed class LibraryHealthEvaluator
         IProgress<HealthScanProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        using var presentationWork = ResourceGovernor.Shared.EnterPresentationWork();
         var opts = options ?? new HealthScanOptions();
         using var diskPermit = opts.Mode == HealthScanMode.Deep || (opts.Mode == HealthScanMode.Focused && opts.FocusedMediaId.HasValue)
             ? await ResourceGovernor.Shared.AcquireAsync(ResourceClass.DiskHeavy, cancellationToken).ConfigureAwait(false)

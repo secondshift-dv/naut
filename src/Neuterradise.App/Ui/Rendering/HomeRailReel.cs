@@ -276,8 +276,8 @@ internal sealed class HomeRailReel : Grid
         UpdateGeometry();
         var governor = ResourceGovernor.Shared;
         var allowed = _loop && !_hover && !_keyboardFocus
-            && _pointer is null && !ReducedMotionAuthority.IsReduced && governor.Tier == PresentationTier.Full
-            && !governor.IsMemoryPressure && !governor.IsScrolling && InViewport();
+            && _pointer is null && !ReducedMotionAuthority.IsReduced && governor.SceneMotionLimit > 0
+            && !governor.IsScrolling && InViewport();
         if (!allowed) { Stop(); return; }
         if (_running) return;
         _running = true;
@@ -294,7 +294,7 @@ internal sealed class HomeRailReel : Grid
 
     private void OnFrame(long now)
     {
-        if (!_running || now - _lastFrame < 33) return;
+        if (!_running || now - _lastFrame < (ResourceGovernor.Shared.IsPresentationConstrained ? 66 : 33)) return;
         var delta = Math.Min(100, now - _lastFrame) * _plan.ReelSpeed / 1000;
         _lastFrame = now;
         Move(delta);

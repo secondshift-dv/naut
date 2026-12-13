@@ -26,6 +26,11 @@ public sealed class ProfileFigureView : Grid, IDisposable
     private readonly Button _contextReset;
     private readonly FrameworkElement _buttonRow;
     private FigurePresentationPlan? _presentation;
+    private bool _showControls = true, _showReset = true;
+    private bool _toolbarFits = true;
+    private double _measuredToolbarHeight;
+    private (bool Controls, bool Reset) RequestedButtons => FigurePresentationPlan.ResolveButtons(_presentation, _showControls, _showReset);
+    private bool HasHiddenButtons => !_toolbarFits || !RequestedButtons.Controls || !RequestedButtons.Reset;
     private readonly Flyout _controlsHelp;
     private readonly SkImageView _thumbnail = new();
     private readonly ContentControl _host = new() { Visibility = Visibility.Collapsed };
@@ -83,18 +88,30 @@ public sealed class ProfileFigureView : Grid, IDisposable
         _controlsHelp.Opening += (_, _) => SetControlsOpen(true);
         _controlsHelp.Closed += (_, _) => SetControlsOpen(false);
         _help = UI.Button(UI.T("Figure.Controls", "Controls"), null, ButtonKind.Ghost);
-        _help.Flyout = _controlsHelp;
+        _help.Click += (_, _) =>
+        {
+            if (!_disposed && !_controlsOpen) _controlsHelp.ShowAt(_help);
+        };
         _buttonRow = UI.Grid("auto", "*,*",
             _help.Align(HorizontalAlignment.Left).At(0, 0),
             _reset.Align(HorizontalAlignment.Right).At(0, 1));
+        _buttonRow.SizeChanged += (_, args) =>
+        {
+            if (args.NewSize.Height <= 0 || Math.Abs(_measuredToolbarHeight - args.NewSize.Height) < 0.5) return;
+            _measuredToolbarHeight = args.NewSize.Height;
+            RefreshToolbarFit();
+        };
         _controls.Children.Add(_buttonRow);
-        _controls.Children.Add(_state);
+        _state.VerticalAlignment = VerticalAlignment.Bottom;
+        _state.Margin = new Thickness(4);
+        _state.IsHitTestVisible = false;
+        Children.Add(_state);
         _controls.Margin = new Thickness(0, 6, 0, 0);
         Grid.SetRow(_controls, 1);
         Children.Add(_controls);
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        SizeChanged += OnSizeChanged;
+        SizeChanged += OnHostSizeChanged;
         _viewport.SizeChanged += OnSizeChanged;
         if (runtime is not null)
         {
@@ -107,19 +124,61 @@ public sealed class ProfileFigureView : Grid, IDisposable
     {
         if (_presentation == plan) return;
         _presentation = plan;
+        _measuredToolbarHeight = 0;
         MaxWidth = plan?.Width ?? double.PositiveInfinity;
         MaxHeight = plan?.Height ?? double.PositiveInfinity;
-        _help.Visibility = plan?.ShowControls == false ? Visibility.Collapsed : Visibility.Visible;
-        _reset.Visibility = plan?.ShowReset == false ? Visibility.Collapsed : Visibility.Visible;
-        _contextReset.Visibility = plan?.ShowReset == false ? Visibility.Visible : Visibility.Collapsed;
-        ContextFlyout = plan is { ShowControls: false } or { ShowReset: false } ? _controlsHelp : null;
-        _buttonRow.Visibility = plan is { ShowControls: false, ShowReset: false } ? Visibility.Collapsed : Visibility.Visible;
-        var toolbarHidden = _buttonRow.Visibility == Visibility.Collapsed;
-        Grid.SetRow(_controls, toolbarHidden ? 0 : 1);
-        _controls.VerticalAlignment = toolbarHidden ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
-        _controls.Margin = toolbarHidden ? new Thickness(0) : new Thickness(0, 6, 0, 0);
-        if (plan?.ShowControls == false && _controlsOpen) _controlsHelp.Hide();
+        UpdateToolbar();
+    }
+
+    public void ApplyButtonPreferences(bool showControls, bool showReset)
+    {
+        if (_showControls == showControls && _showReset == showReset) return;
+        _showControls = showControls;
+        _showReset = showReset;
+        _measuredToolbarHeight = 0;
+        UpdateToolbar();
+    }
+
+    private void UpdateToolbar()
+    {
+        var requested = RequestedButtons;
+        var fits = CalculateToolbarFit();
+        var buttons = (Controls: fits && requested.Controls, Reset: fits && requested.Reset);
+        var nextHelp = buttons.Controls ? Visibility.Visible : Visibility.Collapsed;
+        var nextReset = buttons.Reset ? Visibility.Visible : Visibility.Collapsed;
+        if (_controlsOpen && (_help.Visibility != nextHelp || _reset.Visibility != nextReset)) _controlsHelp.Hide();
+        _toolbarFits = fits;
+        _help.Visibility = nextHelp;
+        _reset.Visibility = nextReset;
+        Grid.SetColumnSpan(_help, buttons.Reset ? 1 : 2);
+        Grid.SetColumn(_reset, buttons.Controls ? 1 : 0);
+        Grid.SetColumnSpan(_reset, buttons.Controls ? 1 : 2);
+        _contextReset.Visibility = buttons.Reset ? Visibility.Collapsed : Visibility.Visible;
+        ContextFlyout = !buttons.Controls || !buttons.Reset ? _controlsHelp : null;
+        _buttonRow.Visibility = !buttons.Controls && !buttons.Reset ? Visibility.Collapsed : Visibility.Visible;
+        _controls.Visibility = _buttonRow.Visibility;
         UpdateControls();
+    }
+
+    private bool CalculateToolbarFit()
+    {
+        var buttons = RequestedButtons;
+        if (!buttons.Controls && !buttons.Reset) return true;
+        static double RequiredHeight(Button button) => Math.Max(button.MinHeight, double.IsFinite(button.Height) ? button.Height : 0);
+        var estimate = Math.Max(buttons.Controls ? RequiredHeight(_help) : 0, buttons.Reset ? RequiredHeight(_reset) : 0);
+        // Keep the last measured row height while the toolbar is collapsed, avoiding a measure/hide/show cycle.
+        return FigurePresentationPlan.FitsToolbar(ActualHeight, Math.Max(estimate, _measuredToolbarHeight) + 6);
+    }
+
+    private void RefreshToolbarFit()
+    {
+        if (!_disposed && _toolbarFits != CalculateToolbarFit()) UpdateToolbar();
+    }
+
+    private void OnHostSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        RefreshToolbarFit();
+        OnSizeChanged(sender, args);
     }
 
     public bool IsLive => _lease is { IsDisposed: false };
@@ -180,6 +239,7 @@ public sealed class ProfileFigureView : Grid, IDisposable
         _active = active;
         if (!active)
         {
+            if (_controlsOpen) _controlsHelp.Hide();
             _checkedFallbackSource = null;
             Release();
             return;
@@ -208,7 +268,7 @@ public sealed class ProfileFigureView : Grid, IDisposable
     private void SetControlsOpen(bool open)
     {
         _controlsOpen = open;
-        ApplyOcclusion();
+        if (!_disposed && _active) ApplyOcclusion();
     }
 
     private void ApplyOcclusion()
@@ -227,7 +287,8 @@ public sealed class ProfileFigureView : Grid, IDisposable
         if (!IsOccluded) EnsureLive();
     }
 
-    private bool HasUsableViewport => ActualWidth >= 200 && _viewport.ActualHeight >= 180;
+    private bool HasUsableViewport => ActualWidth >= FigurePresentationPlan.MinimumViewportWidth
+        && _viewport.ActualHeight >= FigurePresentationPlan.MinimumViewportHeight;
 
     private void OnLoaded(object sender, RoutedEventArgs args)
     {
@@ -353,12 +414,12 @@ public sealed class ProfileFigureView : Grid, IDisposable
 
     private bool ShowHiddenControls()
     {
-        if (_presentation is not ({ ShowControls: false } or { ShowReset: false }) || _lease is not { IsActive: true } lease)
+        if (!HasHiddenButtons || _lease is not { IsActive: true } lease)
             return false;
         return DispatcherQueue?.TryEnqueue(() =>
         {
             if (!_disposed && IsLoaded && !_controlsOpen && ReferenceEquals(_lease, lease) && lease.IsActive
-                && _presentation is ({ ShowControls: false } or { ShowReset: false }))
+                && HasHiddenButtons)
                 _controlsHelp.ShowAt(this);
         }) == true;
     }
@@ -487,21 +548,21 @@ public sealed class ProfileFigureView : Grid, IDisposable
     {
         // The durable preview has its own baked stage background. Keep it for fallback,
         // but remove it from the composition once the transparent live viewport is ready.
-        var live = IsLive && (_presentation is null || HasUsableViewport);
+        var live = IsLive && HasUsableViewport;
         _thumbnail.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
-        _reset.IsEnabled = _lease is { IsDisposed: false, IsActive: true };
-        _contextReset.IsEnabled = _lease is { IsDisposed: false };
+        _reset.IsEnabled = live && _lease is { IsActive: true };
+        _contextReset.IsEnabled = live;
         _state.Text = live ? string.Empty : _load is not null || _cameraLoad is not null
             ? UI.T("Figure.Loading", "Loading 3D...")
             : UI.T("Figure.ThumbnailFallback", "Preview image - live 3D is unavailable");
         _state.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
-        _controls.Visibility = _buttonRow.Visibility == Visibility.Collapsed && live ? Visibility.Collapsed : Visibility.Visible;
     }
 
     public new void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        if (_controlsOpen) _controlsHelp.Hide();
         _lifetime.Cancel();
         _lifetime.Dispose();
         _cameraLoad?.Cancel();
@@ -509,7 +570,7 @@ public sealed class ProfileFigureView : Grid, IDisposable
         Release();
         Loaded -= OnLoaded;
         Unloaded -= OnUnloaded;
-        SizeChanged -= OnSizeChanged;
+        SizeChanged -= OnHostSizeChanged;
         _viewport.SizeChanged -= OnSizeChanged;
         if (_runtime is { } runtime)
         {

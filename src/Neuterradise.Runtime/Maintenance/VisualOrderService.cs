@@ -60,6 +60,7 @@ public sealed class VisualOrderService(CatalogDb catalog, VisualFingerprintServi
         CancellationToken ct = default)
     {
         using var admission = catalog.MutationAdmission.Enter(nameof(PrepareAsync));
+        using var presentationWork = ResourceGovernor.Shared.EnterPresentationWork();
         var previous = await ReadStateAsync(ct).ConfigureAwait(false);
         var retained = previous?.Completed ?? [];
         if (previous is { Pending: true })
