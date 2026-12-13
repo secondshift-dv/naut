@@ -20,7 +20,7 @@ internal sealed class ArtworkCompositionView : Grid
     private readonly List<(Grid Host, ArtworkLayer Plan, int Index)> _placements = [];
     private readonly Grid _stage = new();
     private readonly Grid _output = new();
-    private readonly Grid _sourceHost = new();
+    private readonly MaskSourceHost _sourceHost = new();
     private readonly List<RotationMotion> _motion = [];
     private readonly List<AnimatedArtworkView> _animatedImages = [];
     private readonly ArtworkPlan _plan;
@@ -129,6 +129,29 @@ internal sealed class ArtworkCompositionView : Grid
         };
     }
 
+    internal sealed class MaskSourceHost : Grid
+    {
+        private RectangleGeometry? _suppression;
+        private Grid? _output;
+
+        internal Grid? OutputFor(RectangleGeometry clip) =>
+            ReferenceEquals(clip, _suppression) ? _output : null;
+
+        internal void SuppressSource(Grid output)
+        {
+            _output = output;
+            _suppression = new RectangleGeometry { Rect = new Rect(-2, -2, 1, 1) };
+            Clip = _suppression;
+        }
+
+        internal void RestoreSource()
+        {
+            _output = null;
+            _suppression = null;
+            Clip = null;
+        }
+    }
+
     private void ConnectMask()
     {
         if (_plan.MaskPath is not { } path || _mask is not null) return;
@@ -176,7 +199,7 @@ internal sealed class ArtworkCompositionView : Grid
         _maskHost.Children.InsertAtTop(sprite);
         _spriteAttached = true;
         // Clip only the parent so the Skia visual surface can still paint the original layers.
-        _sourceHost.Clip = new RectangleGeometry { Rect = new Rect(-2, -2, 1, 1) };
+        _sourceHost.SuppressSource(_stage);
     }
 
     private void RetireMask()
@@ -185,7 +208,7 @@ internal sealed class ArtworkCompositionView : Grid
         var completed = _maskCompleted;
         _mask = null;
         _maskCompleted = false;
-        _sourceHost.Clip = null;
+        _sourceHost.RestoreSource();
 
         if (_sprite is { } sprite)
         {

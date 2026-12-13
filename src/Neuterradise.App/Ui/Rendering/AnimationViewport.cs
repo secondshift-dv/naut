@@ -8,7 +8,40 @@ namespace Neuterradise.App.Ui;
 
 internal sealed class AnimationViewport(FrameworkElement owner, Action refresh)
 {
-    private readonly List<(FrameworkElement Element, long VisibilityToken)> _ancestors = [];
+    private sealed class Ancestor(FrameworkElement element)
+    {
+        public FrameworkElement Element { get; } = element;
+        public long VisibilityToken, ClipToken, RectToken;
+        public RectangleGeometry? Geometry;
+    }
+
+    private readonly List<Ancestor> _ancestors = [];
+    private int _generation;
+    private bool _clipRefreshQueued;
+
+    private void QueueClipRefresh()
+    {
+        if (_clipRefreshQueued) return;
+        var generation = _generation;
+        _clipRefreshQueued = true;
+        // Clip setters can run during arrange and initialize Rect after assigning Clip.
+        if (owner.DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (generation != _generation) return;
+                _clipRefreshQueued = false;
+                if (owner.IsLoaded) refresh();
+            }) != true)
+            _clipRefreshQueued = false;
+    }
+
+    private void TrackGeometry(Ancestor ancestor)
+    {
+        if (ancestor.Geometry is { } old)
+            old.UnregisterPropertyChangedCallback(RectangleGeometry.RectProperty, ancestor.RectToken);
+        ancestor.Geometry = ancestor.Element.Clip as RectangleGeometry;
+        if (ancestor.Geometry is { } geometry)
+            ancestor.RectToken = geometry.RegisterPropertyChangedCallback(RectangleGeometry.RectProperty, (_, _) => QueueClipRefresh());
+    }
 
     public void Attach()
     {
@@ -16,8 +49,15 @@ internal sealed class AnimationViewport(FrameworkElement owner, Action refresh)
         for (DependencyObject? current = owner; current is not null; current = VisualTreeHelper.GetParent(current))
         {
             if (current is not FrameworkElement element) continue;
-            var token = element.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => refresh());
-            _ancestors.Add((element, token));
+            var ancestor = new Ancestor(element);
+            ancestor.VisibilityToken = element.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => refresh());
+            ancestor.ClipToken = element.RegisterPropertyChangedCallback(UIElement.ClipProperty, (_, _) =>
+            {
+                TrackGeometry(ancestor);
+                QueueClipRefresh();
+            });
+            TrackGeometry(ancestor);
+            _ancestors.Add(ancestor);
             if (!ReferenceEquals(element, owner)) element.SizeChanged += OnSizeChanged;
             if (element is ScrollViewer scroll) scroll.ViewChanged += OnViewChanged;
         }
@@ -25,9 +65,15 @@ internal sealed class AnimationViewport(FrameworkElement owner, Action refresh)
 
     public void Detach()
     {
-        foreach (var (element, token) in _ancestors)
+        _generation++;
+        _clipRefreshQueued = false;
+        foreach (var ancestor in _ancestors)
         {
-            element.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, token);
+            var element = ancestor.Element;
+            element.UnregisterPropertyChangedCallback(UIElement.VisibilityProperty, ancestor.VisibilityToken);
+            element.UnregisterPropertyChangedCallback(UIElement.ClipProperty, ancestor.ClipToken);
+            if (ancestor.Geometry is { } geometry)
+                geometry.UnregisterPropertyChangedCallback(RectangleGeometry.RectProperty, ancestor.RectToken);
             if (!ReferenceEquals(element, owner)) element.SizeChanged -= OnSizeChanged;
             if (element is ScrollViewer scroll) scroll.ViewChanged -= OnViewChanged;
         }
@@ -50,7 +96,15 @@ internal sealed class AnimationViewport(FrameworkElement owner, Action refresh)
                 if (element.Visibility != Visibility.Visible || element.Opacity <= 0) return false;
                 if (element is ScrollViewer || ReferenceEquals(element, owner.XamlRoot?.Content))
                     if (!Intersect(element, new Rect(0, 0, element.ActualWidth, element.ActualHeight))) return false;
-                if (element.Clip is RectangleGeometry clip && !Intersect(element, clip.Rect)) return false;
+                if (element.Clip is RectangleGeometry clip)
+                {
+                    if (element is ArtworkCompositionView.MaskSourceHost source && source.OutputFor(clip) is { } output)
+                    {
+                        // The source suppression clip is not the visible composition's boundary.
+                        if (!output.IsLoaded || !Intersect(output, new Rect(0, 0, output.ActualWidth, output.ActualHeight))) return false;
+                    }
+                    else if (!Intersect(element, clip.Rect)) return false;
+                }
             }
             return visible.HasArea;
         }
