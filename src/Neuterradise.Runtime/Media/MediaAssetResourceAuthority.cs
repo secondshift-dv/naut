@@ -48,7 +48,7 @@ public sealed class MediaAssetResourceAuthority
         return result;
     }
 
-    private MediaAssetResource ResolveArtworkAsset(ArtworkAsset? asset) => asset is null
+    internal MediaAssetResource ResolveArtworkAsset(ArtworkAsset? asset) => asset is null
         ? Missing(Guid.Empty)
         : ResolveFile(asset.Id, asset.RelativePath, asset.ByteLength);
 

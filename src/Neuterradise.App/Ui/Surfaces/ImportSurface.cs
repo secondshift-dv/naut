@@ -1031,6 +1031,9 @@ public sealed class ImportSurface : Surface
                         () => wizard.SelectedExistingProfile = profile));
                 }
 
+                if (wizard.ExistingProfiles.Count >= 24)
+                    list.Children.Add(UI.WrappedText(UI.F("Import.ProfilePicker.Limit",
+                        "Showing up to {0} Profiles. Refine your search to narrow the results.", 24), "caption", "textMuted"));
                 if (list.Children.Count == 0)
                 {
                     list.Children.Add(UI.Text(

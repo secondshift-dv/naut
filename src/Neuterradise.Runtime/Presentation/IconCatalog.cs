@@ -14,6 +14,8 @@ public static partial class IconCatalog
     private static readonly Dictionary<string, string> BuiltIn = new(StringComparer.Ordinal)
     {
         ["icon.brand"] = "M12 1.6 A10.4 10.4 0 1 0 12 22.4 A10.4 10.4 0 1 0 12 1.6 Z M12 5.2 A6.8 6.8 0 1 1 12 18.8 A6.8 6.8 0 1 1 12 5.2 Z M12 8.4 L15.6 12 L12 15.6 L8.4 12 Z",
+        ["icon.navigation.insights"] = "M4 19 L4 13 M10 19 L10 9 M16 19 L16 12 M22 19 L22 5",
+        ["icon.navigation.insights.detail"] = "M3 9 L10 4 L16 7 L21 2",
         ["icon.navigation.home"] = "M4.6 11.2 L12 4.8 L19.4 11.2 V19.2 H4.6 Z",
         ["icon.navigation.home.detail"] = "M12 9.2 A3.1 3.1 0 1 0 12 15.4 A3.1 3.1 0 1 0 12 9.2 Z M12 10.6 V14",
         ["icon.navigation.gallery"] = "M5.4 6.2 H20 V19.2 H5.4 Z",

@@ -251,6 +251,7 @@ public sealed partial class ProductRoot : Grid
         {
             (new HomeRoute(), "Nav.Home", "Home", LivingNavigationRole.Home),
             (new GalleryRoute(), "Nav.Gallery", "Gallery", LivingNavigationRole.Gallery),
+            (new InsightsRoute(), "Nav.Insights", "Insights", LivingNavigationRole.Insights),
             (new ImportRoute(), "Nav.Import", "Import", LivingNavigationRole.Import),
             (new SettingsRoute(), "Nav.Settings", "Settings", LivingNavigationRole.Settings),
         })
@@ -453,8 +454,28 @@ public sealed partial class ProductRoot : Grid
         }
         else if (_authoredNavigation is null)
         {
+            FrameworkElement Destinations(bool overflow)
+            {
+                var group = new StackPanel
+                {
+                    Orientation = plan.Dock is "left" or "right" ? Orientation.Vertical : Orientation.Horizontal,
+                    Spacing = plan.Scene.Spacing,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                };
+                foreach (var item in _navButtons)
+                {
+                    if (overflow && plan.Scene.HasRegion(item.LabelKey[4..].ToLowerInvariant())) continue;
+                    SurfaceComposer.Detach(item.Button);
+                    group.Children.Add(item.Button);
+                }
+                return group;
+            }
             FrameworkElement? Region(string id) => id switch
             {
+                "destinations" => Destinations(false),
+                "overflow" => Destinations(true),
+                "insights" => _navButtons.First(item => item.Route is InsightsRoute).Button,
                 "vault" => _vaultButton,
                 "home" => _navButtons.First(item => item.Route is HomeRoute).Button,
                 "gallery" => _navButtons.First(item => item.Route is GalleryRoute).Button,
@@ -961,7 +982,7 @@ public sealed partial class ProductRoot : Grid
 
     private Surface ResolveSurfaceCore(AppRoute route)
     {
-        if (route is HomeRoute or GalleryRoute or ImportRoute or SettingsRoute)
+        if (route is HomeRoute or GalleryRoute or InsightsRoute or ImportRoute or SettingsRoute)
         {
             var key = route.GetType();
             if (!_topLevel.TryGetValue(key, out var surface))
@@ -969,6 +990,7 @@ public sealed partial class ProductRoot : Grid
                 surface = route switch
                 {
                     HomeRoute => new HomeSurface(_services, CreateModel<HomeViewModel>(route)),
+                    InsightsRoute => new InsightsSurface(_services),
                     GalleryRoute => new GallerySurface(_services, CreateModel<GalleryViewModel>(route)),
                     ImportRoute => new ImportSurface(_services, CreateModel<ImportViewModel>(route)),
                     _ => new SettingsSurface(_services, CreateModel<SettingsViewModel>(route)),

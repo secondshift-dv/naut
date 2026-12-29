@@ -69,6 +69,7 @@ public static class PackDiagnosticCodes
     public const string JsonInvalid = "PACK_JSON_INVALID";
     public const string FieldMissing = "PACK_FIELD_MISSING";
     public const string SchemaUnsupported = "PACK_SCHEMA_UNSUPPORTED";
+    public const string ContractRetired = "PACK_CONTRACT_RETIRED";
     public const string ContractTooNew = "PACK_CONTRACT_TOO_NEW";
     public const string IdInvalid = "PACK_ID_INVALID";
     public const string IdReserved = "PACK_ID_RESERVED";
@@ -119,6 +120,9 @@ public static class PackManifestReader
                 diagnostics.Add(new(PackDiagnosticCodes.JsonInvalid, source, "The manifest root must be an object."));
                 return new(null, diagnostics);
             }
+
+            if (root.EnumerateObject().Count(p => p.NameEquals("minContractVersion")) > 1)
+                return new(null, [new(PackDiagnosticCodes.JsonInvalid, source, "Duplicate minContractVersion.")]);
 
             var schema = ReadInt(root, "schemaVersion", diagnostics, source) ?? 0;
             var packId = ReadString(root, "packId", diagnostics, source, required: true) ?? string.Empty;
@@ -320,7 +324,12 @@ public static partial class PackValidator
                 $"Pack schema {manifest.SchemaVersion} is not supported (this build reads {PresentationContract.PackSchemaVersion})."));
         }
 
-        if (manifest.MinContractVersion > PresentationContract.Version)
+        if (manifest.MinContractVersion < PresentationContract.Version)
+        {
+            diagnostics.Add(new(PackDiagnosticCodes.ContractRetired, manifest.PackId,
+                $"Contract {manifest.MinContractVersion} is incompatible. Install a Contract {PresentationContract.Version} revision."));
+        }
+        else if (manifest.MinContractVersion > PresentationContract.Version)
         {
             diagnostics.Add(new(PackDiagnosticCodes.ContractTooNew, manifest.PackId,
                 $"The pack needs Presentation Contract {manifest.MinContractVersion}; this build implements {PresentationContract.Version}."));
@@ -387,9 +396,9 @@ public static partial class PackValidator
         }
 
         var animatedAssets = manifest.Assets.Count(asset => asset.Kind == PackAssetKind.AnimatedImage);
-        if (animatedAssets > 0 && (manifest.MinContractVersion < 5 || animatedAssets > 8))
+        if (animatedAssets > 0 && animatedAssets > 8)
             diagnostics.Add(new(PackDiagnosticCodes.AssetTypeInvalid, manifest.PackId,
-                "AnimatedImage assets require Contract 5 and are limited to eight per pack."));
+                "AnimatedImage assets are limited to eight per pack."));
         var seenAssets = new HashSet<string>(StringComparer.Ordinal);
         long totalBytes = 0;
         foreach (var asset in manifest.Assets)

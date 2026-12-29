@@ -24,7 +24,7 @@ namespace Neuterradise.App.Profiles;
 
 public sealed record ProfileCategoryOption(string? CategoryId, string DisplayName);
 
-public sealed record ProfileTagOption(string TagId, string DisplayName);
+public sealed record ProfileTagOption(string TagId, string DisplayName, int UsageCount = 0);
 
 public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
 {
@@ -505,7 +505,12 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
 
     public bool CanSaveMetadata => !string.IsNullOrWhiteSpace(_editDisplayName);
 
-    public bool HasUnsavedMetadataChanges => IsEditingMetadata;
+    public bool HasUnsavedMetadataChanges => IsEditingMetadata && _metadataBaseline is { } baseline
+        && (EditDisplayName != baseline.Name || EditCategoryId != baseline.CategoryId
+            || EditRating != baseline.Rating || EditIsFavorite != baseline.Favorite
+            || (EditOverview ?? string.Empty) != (baseline.Overview ?? string.Empty)
+            || !string.IsNullOrWhiteSpace(TagSearchText) || !_pendingProfileTagCommit.IsCompleted
+            || !baseline.TagIds.SequenceEqual(OrderedTagIds(EditTags.Select(tag => tag.TagId)), StringComparer.Ordinal));
 
     public bool IsEditingMetadata
     {
@@ -574,6 +579,7 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
                         return normalizedQuery is not null && nk is not null
                             && nk.StartsWith(normalizedQuery, StringComparison.Ordinal) ? 0 : 1;
                     })
+                    .ThenByDescending(option => option.UsageCount)
                     .ThenBy(option => option.DisplayName, StringComparer.CurrentCultureIgnoreCase)
                     .Take(MaximumTagSuggestions),
             ];
@@ -718,7 +724,7 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
         }
         catch (Exception)
         {
-            var vocabulary = await _catalog.SettingsReads.GetAllTagsAsync(RouteCancellationToken).ConfigureAwait(false);
+            var vocabulary = await _catalog.SettingsReads.GetProfileTagSuggestionsAsync(RouteCancellationToken).ConfigureAwait(false);
             var resolvedDuplicate = false;
             await UiDispatch.InvokeAsync(() =>
             {
@@ -727,7 +733,7 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
                     return;
                 }
 
-                PopulateAvailableTags(vocabulary.Select(tag => new ProfileTagOption(tag.TagId, tag.Name)));
+                PopulateAvailableTags(vocabulary.Select(tag => new ProfileTagOption(tag.TagId, tag.Name, tag.UsageCount)));
                 var match = AvailableTags.FirstOrDefault(tag => Settings.TaxonomyNamePolicy.AreSameName(tag.DisplayName, canonicalName));
                 if (match is not null)
                 {
@@ -2230,7 +2236,7 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
             }
 
             var categoriesTask = _catalog.SettingsReads.GetAllCategoriesAsync(cancellationToken);
-            var tagsTask = _catalog.SettingsReads.GetAllTagsAsync(cancellationToken);
+            var tagsTask = _catalog.SettingsReads.GetProfileTagSuggestionsAsync(cancellationToken);
             await Task.WhenAll(categoriesTask, tagsTask).ConfigureAwait(false);
 
             var categories = await categoriesTask.ConfigureAwait(false);
@@ -2243,7 +2249,7 @@ public sealed class ProfileDetailViewModel : ScreenStateViewModel, IDisposable
                 }
 
                 PopulateAvailableCategories(categories.Select(c => new ProfileCategoryOption(c.CategoryId, c.Name)));
-                PopulateAvailableTags(tags.Select(t => new ProfileTagOption(t.TagId, t.Name)));
+                PopulateAvailableTags(tags.Select(t => new ProfileTagOption(t.TagId, t.Name, t.UsageCount)));
                 _metadataVocabularyLoaded = true;
             }).ConfigureAwait(false);
         }

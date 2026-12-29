@@ -118,11 +118,26 @@ internal sealed class MediaViewer : IDisposable
             }
         };
         var top = UI.Grid("auto", "*,auto", _title.At(0, 0), UI.Button(UI.T("Common.Close", "Close"), close).At(0, 1));
-        _previous = UI.Button(UI.T("Interaction.Previous", "Previous"), () => Advance(-1));
-        _next = UI.Button(UI.T("Interaction.Next", "Next"), () => Advance(1));
-        var buttons = UI.Wrap(6, _previous, _play, _next, _favorite, _fill);
+        var previousLabel = UI.T("Interaction.Previous", "Previous");
+        var nextLabel = UI.T("Interaction.Next", "Next");
+        _previous = UI.Button(slideshow ? "←" : previousLabel, () => Advance(-1)).Tip($"{previousLabel} (←)");
+        _next = UI.Button(slideshow ? "→" : nextLabel, () => Advance(1)).Tip($"{nextLabel} (→)");
+        var buttons = slideshow
+            ? UI.Wrap(6, _play, _favorite, _fill)
+            : UI.Wrap(6, _previous, _play, _next, _favorite, _fill);
         if (slideshow)
         {
+            void PlaceArrow(Button button, HorizontalAlignment side)
+            {
+                button.MinWidth = 44;
+                button.MinHeight = 44;
+                button.Margin = new Thickness(8);
+                button.HorizontalAlignment = side;
+                button.VerticalAlignment = VerticalAlignment.Center;
+                _chrome.Children.Add(button.At(1));
+            }
+            PlaceArrow(_previous, HorizontalAlignment.Left);
+            PlaceArrow(_next, HorizontalAlignment.Right);
             buttons.Children.Add(_interval);
             buttons.Children.Add(_shuffle);
             buttons.Children.Add(_loop);
@@ -415,6 +430,7 @@ internal sealed class MediaViewer : IDisposable
         _previous.IsEnabled = !_loading && (_origin is not null ? !_favoriteBusy && _adjacent.PreviousMediaId.HasValue : _loop.IsOn || _index > 0);
         _next.IsEnabled = !_loading && (_origin is not null ? !_favoriteBusy && _adjacent.NextMediaId.HasValue : _loop.IsOn || _index + 1 < _ids.Count);
         _favorite.IsEnabled = !_loading && !_favoriteBusy && _current is not null;
+        _play.Visibility = _slideshow || _current?.Type == MediaType.Video ? Visibility.Visible : Visibility.Collapsed;
         _play.IsEnabled = !_loading && (_slideshow || _current?.Type == MediaType.Video);
         if (_favorite.Content is TextBlock favorite) favorite.Text = _current?.Favorite == true ? UI.T("Media.Favorite.Remove", "Remove from favorites") : UI.T("Media.Favorite.Add", "Mark as favorite");
         if (_play.Content is TextBlock play) play.Text = _playing ? UI.T("Interaction.Pause", "Pause") : UI.T("Interaction.Play", "Play");

@@ -44,9 +44,9 @@ public sealed partial class ProductRoot
             item.Click += (_, _) => { if (InteractionAvailable) action(); };
             menu.Items.Add(item);
         }
-        Add(UI.T("Interaction.Palette", "Command palette"), ShowCommandPalette);
-        Add(UI.T("Interaction.History", "Profile history"), ShowProfileHistory);
-        Add(UI.T("Interaction.Focus", "Focus mode"), () => ToggleFocusMode());
+        Add(UI.T("Interaction.Palette", "Command palette") + "  Ctrl+" + _shellNavigation.Shortcuts.Palette, ShowCommandPalette);
+        Add(UI.T("Interaction.History", "Profile history") + "  Ctrl+" + _shellNavigation.Shortcuts.History, ShowProfileHistory);
+        Add(UI.T("Interaction.Focus", "Focus mode") + "  Ctrl+" + _shellNavigation.Shortcuts.Focus, () => ToggleFocusMode());
         Add(UI.T("Interaction.Random", "Random Profile"), RandomProfile);
         Add(UI.T("Interaction.Collections", "Smart collections"), OpenCollections);
     }
@@ -97,6 +97,7 @@ public sealed partial class ProductRoot
         {
             (UI.T("Nav.Home", "Home"), () => NavigateTop(new HomeRoute())),
             (UI.T("Nav.Gallery", "Gallery"), () => NavigateTop(new GalleryRoute())),
+            (UI.T("Nav.Insights", "Insights"), () => NavigateTop(new InsightsRoute())),
             (UI.T("Nav.Import", "Import"), () => NavigateTop(new ImportRoute())),
             (UI.T("Nav.Settings", "Settings"), () => NavigateTop(new SettingsRoute())),
             (UI.T("Interaction.History", "Profile history"), ShowProfileHistory),

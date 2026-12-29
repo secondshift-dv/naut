@@ -1,18 +1,20 @@
 # Optional pack collection
 
 [Browse and download official packs](../packs/README.md).
-Packs can customize themes, fonts, controls, Home, Gallery, Profile Cards,
+Packs can customize themes, fonts, controls, Home, Gallery, Insights, Profile Cards,
 Profiles, media layouts, spotlight presentation, frames, backdrops and effects.
 They use the existing Presentation Pack contract and contain data/art only.
 
-The published 4.0.0 collection requires Presentation Contract 4 (Naut v0.0.39 or later) and preserves pack and component IDs. Earlier 3.0.0 (Contract 3, Naut v0.0.29 or later) and 2.1.0 archives remain available.
+Naut 0.1.1 renders only Contract 6. Use the 6.0.0 source folders or matching downloads when available. The archive links for older versions are for earlier Naut releases.
+
+Older archives target specific renderers. The 4.0.0 collection uses Contract 4, the 3.0.0 collection uses Contract 3, and 2.1.0 uses Contract 1.
 
 ## Install and choose
 
-1. Download a `.ntpack` from the collection page.
+1. Choose a Contract 6 `.ntpack` from the collection page when available.
 2. Open Settings → Presentation → Packs / Advanced → Install from file….
 3. Select the downloaded pack and wait for validation.
-4. Select Global Presets in Appearance to apply a complete compatible Contract 4 collection, or select Theme or Font independently. Select Home and Profile components in
+4. Select Global Presets in Appearance to apply a complete compatible Contract 6 collection, or select Theme or Font independently. Select Home, Insights and Profile components in
    their Customize panels and select Card layouts in Customize Card. Save each
    selection. Home and Profile can save different Backdrops from the same pack.
 
@@ -47,10 +49,10 @@ demo. They are separate from application Releases. In-app updates require a sign
 
 ### In-app official updates
 
-The 4.0.0 collection and its signed registry are available on GitHub Pages. Manual installation from the collection page or source folders remains supported.
+Official pack updates for Naut 0.1.1 require a signed registry offering Contract 6 archives. Until that registry is available, install compatible source folders manually.
 
-Settings → Presentation → Packs / Advanced exposes **Check official pack updates**, per-pack Update and Update all. Checks are explicit, not background polling. Only installed, usable official generations matching a signed predecessor version and directory content hash are offered; local modifications, private packs and standalone assets are excluded. The public Pages registry `checksums.json` must be accompanied by `checksums-signature.json`, signed with the existing pinned update publisher key. Download length and SHA-256, Contract compatibility, manifest identity and exact old/new content hashes are checked before transactional replacement by the existing pack store. Bindings retain their IDs; missing definitions follow the normal fallback policy. A failed replacement preserves the prior generation. The app sends only public registry and archive GET requests.
+Settings → Presentation → Packs / Advanced exposes **Check official pack updates**, per-pack Update and Update all. Checks are explicit, not background polling. The signed registry must match the installed predecessor version and directory content hash. A retired contract alone does not block an offer. Other validation errors or local modifications block the offer. Private packs and standalone assets are excluded. The public Pages registry `checksums.json` must be accompanied by `checksums-signature.json`, signed with the existing pinned update publisher key. Download length and SHA-256, Contract compatibility, manifest identity and exact old/new content hashes are checked before transactional replacement by the existing pack store. Bindings retain their IDs; missing definitions follow the normal fallback policy. A failed replacement preserves the prior generation. The app sends only public registry and archive GET requests.
 
-The source collection catalog retains predecessor version/content hashes. The 2.1.0 and 3.0.0 entries were derived from their curated source revisions and canonical archive file/text normalization. Keep previously published generation hashes when advancing a pack version. The packaging probe generates the new content hash and minimum contract in the registry; publication signs and publishes the registry, signature and archives in one Pages commit.
+The source collection catalog retains predecessor version/content hashes. The 2.1.0, 3.0.0 and 4.0.0 entries were derived from their curated source revisions and canonical archive file/text normalization. Keep previously published generation hashes when advancing a pack version. The packaging probe generates the new content hash and minimum contract in the registry; publication signs and publishes the registry, signature and archives in one Pages commit.
 
-The 4.0.0 source collection includes a distinct Gallery architectural PNG and coordinated navigation/control, typography and media definitions for each world. Existing licensed art and stable component IDs are retained.
+The 6.0.0 source collection includes a distinct Gallery architectural PNG and coordinated navigation/control, typography and media definitions for each world. Existing licensed art and stable component IDs are retained.

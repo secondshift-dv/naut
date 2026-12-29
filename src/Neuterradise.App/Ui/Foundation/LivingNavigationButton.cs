@@ -13,6 +13,7 @@ internal enum LivingNavigationRole
     Vault,
     Home,
     Gallery,
+    Insights,
     Import,
     Settings,
     Customize,
@@ -424,6 +425,7 @@ internal sealed class LivingNavigationButton : Button
                     baseY = -0.8;
                     detailScale = 1.08;
                     break;
+                case LivingNavigationRole.Insights:
                 case LivingNavigationRole.Gallery:
                     baseX = 0.55;
                     detailX = -0.8;
@@ -539,6 +541,7 @@ internal sealed class LivingNavigationButton : Button
     {
         LivingNavigationRole.Vault => ("icon.vault.identity", "icon.vault.identity.detail"),
         LivingNavigationRole.Home => ("icon.navigation.home", "icon.navigation.home.detail"),
+        LivingNavigationRole.Insights => ("icon.navigation.insights", "icon.navigation.insights.detail"),
         LivingNavigationRole.Gallery => ("icon.navigation.gallery", "icon.navigation.gallery.detail"),
         LivingNavigationRole.Import => ("icon.navigation.import", "icon.navigation.import.detail"),
         LivingNavigationRole.Settings => ("icon.navigation.settings", "icon.navigation.settings.detail"),

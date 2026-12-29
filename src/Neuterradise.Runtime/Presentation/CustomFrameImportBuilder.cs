@@ -104,7 +104,7 @@ public static class CustomFrameImportBuilder
             name = displayName,
             author = "Local user",
             description = "Custom transparent Cover frame imported in naut.",
-            minContractVersion = 1,
+            minContractVersion = PresentationContract.Version,
             assets = new[]
             {
                 new

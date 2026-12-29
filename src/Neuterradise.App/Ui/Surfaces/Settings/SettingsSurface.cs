@@ -1144,7 +1144,8 @@ public sealed class SettingsSurface : Surface
                 var itemDetails = UI.V(2,
                     UI.Text(item.DisplayName, "body-strong", maxLines: 1),
                     UI.Text($"{typeLabel} · {item.TrashedAtUtc.ToLocalTime():g}", "caption"),
-                    UI.WrappedText(retentionText, "caption", "textMuted"));
+                    UI.WrappedText(retentionText, "caption", "textMuted")
+                        .Tip(UI.F("Trash.Retention.Date", "Scheduled deletion: {0:f}", permanentDeletionAt.ToLocalTime())));
                 list.Children.Add(UI.Surface(
                     new ResponsiveForm(280, 8, itemDetails, itemActions),
                     Material.Grounded,

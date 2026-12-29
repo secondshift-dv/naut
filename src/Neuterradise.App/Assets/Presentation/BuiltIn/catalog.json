@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packId": "builtin.neuterradise",
-  "version": "4.0.0",
+  "version": "6.0.0",
   "name": "naut",
   "author": "naut",
   "description": "The application's own presentation. It uses exactly the same contract, validator and compiler as user packs.",
   "license": "Proprietary (application payload)",
-  "minContractVersion": 4,
+  "minContractVersion": 6,
   "assets": [
     {
       "id": "frame-sakura",
@@ -90,6 +90,10 @@
     }
   ],
   "definitionFiles": [
+    "Insights/builtin.neuterradise.insights.layout.json",
+    "Insights/builtin.neuterradise.insights.podium.json",
+    "Insights/builtin.neuterradise.insights.leaderboard.json",
+    "Insights/builtin.neuterradise.insights.charts.json",
     "Frames/builtin.neuterradise.frame.none-rounded.json",
     "Frames/builtin.neuterradise.frame.none-circle.json",
     "Frames/builtin.neuterradise.frame.sakura.json",
@@ -139,6 +143,11 @@
     "Layouts/Card/builtin.neuterradise.card.poster-v2.json"
   ],
   "defaults": {
+    "insights.backdrop": "builtin.neuterradise.backdrop.none",
+    "insights.layout": "builtin.neuterradise.insights.layout",
+    "insights.podium": "builtin.neuterradise.insights.podium",
+    "insights.leaderboard": "builtin.neuterradise.insights.leaderboard",
+    "insights.charts": "builtin.neuterradise.insights.charts",
     "appearance.theme": "builtin.neuterradise.theme.logbook",
     "home.layout": "builtin.neuterradise.home.dashboard",
     "home.backdrop": "builtin.neuterradise.backdrop.night-chamber",
@@ -166,6 +175,10 @@
     "effect.controls": "builtin.neuterradise.effect.none"
   },
   "primary": [
+    "builtin.neuterradise.insights.layout",
+    "builtin.neuterradise.insights.podium",
+    "builtin.neuterradise.insights.leaderboard",
+    "builtin.neuterradise.insights.charts",
     "builtin.neuterradise.theme.obsidian",
     "builtin.neuterradise.theme.logbook",
     "builtin.neuterradise.theme.foundry",

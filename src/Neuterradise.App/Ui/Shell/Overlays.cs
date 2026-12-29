@@ -13,8 +13,9 @@ public sealed class DialogService(ProductRoot root)
 {
     private readonly List<DialogEntry> _openDialogs = [];
 
-    private sealed record DialogEntry(FrameworkElement View, Action? OnDismiss);
+    private sealed record DialogEntry(FrameworkElement View, Action? OnDismiss, Func<bool>? CanDismiss = null);
 
+    internal bool IsTop(FrameworkElement view) => _openDialogs.Count > 0 && ReferenceEquals(_openDialogs[^1].View, view);
     public bool HasOpenDialog => _openDialogs.Count > 0;
     public event Action? Changed;
 
@@ -49,7 +50,7 @@ public sealed class DialogService(ProductRoot root)
         return completion.Task;
     }
 
-    public FrameworkElement Show(UIElement content, double width, Action? onDismiss = null, bool dismissOnScrim = false)
+    public FrameworkElement Show(UIElement content, double width, Action? onDismiss = null, bool dismissOnScrim = false, Func<bool>? canDismiss = null)
     {
         var theme = ThemeRuntime.Current;
         var scrim = new Grid { Background = theme.Brush("scrimMedium") };
@@ -75,14 +76,13 @@ public sealed class DialogService(ProductRoot root)
             scrim.Tapped += (_, e) =>
             {
                 e.Handled = true;
-                Remove(scrim);
-                onDismiss();
+                if (IsTop(scrim)) TryDismissTop();
             };
         }
         scrim.Children.Add(card);
         root.OverlayLayer.Children.Add(scrim);
         root.OverlayLayer.Visibility = Visibility.Visible;
-        _openDialogs.Add(new DialogEntry(scrim, onDismiss));
+        _openDialogs.Add(new DialogEntry(scrim, onDismiss, canDismiss));
         Changed?.Invoke();
         return scrim;
     }
@@ -115,7 +115,7 @@ public sealed class DialogService(ProductRoot root)
         }
 
         var entry = _openDialogs[^1];
-        if (entry.OnDismiss is null)
+        if (entry.OnDismiss is null || entry.CanDismiss?.Invoke() == false)
         {
             return true;
         }

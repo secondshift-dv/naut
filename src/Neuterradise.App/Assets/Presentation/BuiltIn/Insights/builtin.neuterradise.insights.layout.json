@@ -1,0 +1,11 @@
+{
+  "id": "builtin.neuterradise.insights.layout",
+  "kind": "insights-layout",
+  "name": "Atelier Layout",
+  "version": "1.0.0",
+  "spec": {
+    "spacing": 20,
+    "maxWidth": 1320,
+    "recordsFirst": true
+  }
+}

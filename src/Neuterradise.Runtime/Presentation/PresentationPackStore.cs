@@ -234,11 +234,36 @@ public sealed class PresentationPackStore : IPresentationAssetStore
     public Task<PackInstallResult> InstallAsync(string sourcePath, bool replaceExisting, CancellationToken cancellationToken = default) =>
         InstallWithPublicationAsync(sourcePath, replaceExisting, static (_, _) => Task.CompletedTask, cancellationToken);
 
+    internal async Task UpgradeStandaloneAsync(InstalledPack previous,
+        Func<InstalledPack, CancellationToken, Task> publish, CancellationToken token)
+    {
+        if (previous.RootPath is null || !previous.IsStandaloneAsset || previous.Manifest.MinContractVersion != 1
+            || previous.Diagnostics.Any(d => d.IsError && d.Code != PackDiagnosticCodes.ContractRetired)
+            || previous.Manifest.Definitions is not [var definition] || previous.Manifest.Version != "1.0.0"
+            || previous.Manifest.Assets.Count is < 1 or > 2) return;
+        var asset = previous.Manifest.Assets[0];
+        var kind = (definition.Kind, asset.Kind, asset.Id) switch
+        {
+            (DefinitionKinds.CoverFrame, PackAssetKind.Image, "frame-overlay") => "frame",
+            (DefinitionKinds.Typography, PackAssetKind.Font, "asset") => "font",
+            (DefinitionKinds.Backdrop, PackAssetKind.Image or PackAssetKind.Video, "asset") => "backdrop",
+            _ => null,
+        };
+        if (kind is null || definition.Id != previous.PackId + (kind == "frame" ? ".frame" : ".component")
+            || asset.Path != "assets/" + (kind == "frame" ? "frame" : "asset") + Path.GetExtension(asset.Path)
+            || (asset.Kind == PackAssetKind.Video
+                ? previous.Manifest.Assets is not [_, { Id: "poster", Kind: PackAssetKind.Image, Path: "assets/poster.png" }]
+                : previous.Manifest.Assets.Count != 1)) return;
+        var result = await InstallWithPublicationAsync(previous.RootPath, true, publish, token,
+            standaloneAsset: true, migration: previous).ConfigureAwait(false);
+        if (!result.Succeeded) Trace.TraceWarning("Standalone asset migration deferred for {0}.", previous.PackId);
+    }
+
     internal async Task<PackInstallResult> InstallWithPublicationAsync(
         string sourcePath, bool replaceExisting,
         Func<InstalledPack, CancellationToken, Task> publish,
         CancellationToken cancellationToken = default,
-        bool standaloneAsset = false, OfficialPackReplacement? official = null)
+        bool standaloneAsset = false, OfficialPackReplacement? official = null, InstalledPack? migration = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
         Directory.CreateDirectory(_userPacksRoot);
@@ -275,7 +300,28 @@ public sealed class PresentationPackStore : IPresentationAssetStore
             }
 
             var markerPath = Path.Combine(root, StandaloneAssetMarker);
-            if (File.Exists(markerPath) || Directory.Exists(markerPath))
+            if (migration is not null)
+            {
+                // Only transform an exact staged copy of a catalogued, locally generated asset.
+                if (HashDirectory(root) != migration.ContentHash || new FileInfo(markerPath).Length != 1
+                    || File.ReadAllText(markerPath) != "1")
+                    return new(false, null, [], "Standalone asset changed.");
+                var asset = migration.Manifest.Assets[0];
+                using var input = File.OpenRead(Path.Combine(root, asset.Path));
+                var hashText = Convert.ToHexStringLower(await SHA256.HashDataAsync(input, cancellationToken).ConfigureAwait(false));
+                var prefix = migration.Manifest.Definitions[0].Kind switch
+                {
+                    DefinitionKinds.CoverFrame => "custom.frame." + hashText[..16],
+                    DefinitionKinds.Typography => "custom.font." + hashText[..24],
+                    _ => "custom.backdrop." + hashText[..24],
+                };
+                if (prefix != migration.PackId) return new(false, null, [], "Asset identity mismatch.");
+                var path = Path.Combine(root, PackManifestReader.ManifestFileName);
+                var upgraded = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+                upgraded["minContractVersion"] = PresentationContract.Version;
+                File.WriteAllText(path, upgraded.ToJsonString());
+            }
+            else if (File.Exists(markerPath) || Directory.Exists(markerPath))
                 return new(false, null, [new(PackDiagnosticCodes.ForbiddenContent, StandaloneAssetMarker, "The file is reserved for local asset imports.")], "This pack contains a reserved internal file.");
 
             var manifestPath = Path.Combine(root, PackManifestReader.ManifestFileName);
@@ -317,6 +363,8 @@ public sealed class PresentationPackStore : IPresentationAssetStore
             var hash = HashDirectory(root);
             var hadPrevious = Directory.Exists(destination);
             var previousHash = hadPrevious ? HashDirectory(destination) : null;
+            if (migration is not null && (packId != migration.PackId || previousHash != migration.ContentHash))
+                return new(false, null, [], "Standalone asset changed during migration.");
             if (official is not null
                 && (!replaceExisting || standaloneAsset || packId != official.PackId
                     || read.Manifest.Version != official.Version || read.Manifest.MinContractVersion != official.ContractVersion
@@ -890,6 +938,11 @@ public sealed class PresentationPackStore : IPresentationAssetStore
         long total = 0;
         foreach (var entry in archive.Entries)
         {
+            // ZIP stores Windows flags in the low word and Unix file mode in the high word.
+            if ((entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0
+                || ((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000)
+                return "Packs cannot contain links.";
+
             total += entry.Length;
             if (total > MaxArchiveUncompressedBytes)
             {

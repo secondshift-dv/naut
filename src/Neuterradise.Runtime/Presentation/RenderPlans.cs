@@ -12,6 +12,11 @@ public enum VisualTier
     Fallback,
 }
 
+public sealed record InsightsLayoutPlan(double Spacing, double MaxWidth, bool RecordsFirst);
+public sealed record InsightsPodiumPlan(string Style, double PortraitSize, string Gold, string Silver, string Bronze);
+public sealed record InsightsLeaderboardPlan(double ThumbnailSize, bool Bars);
+public sealed record InsightsChartsPlan(string Accent, double RingWidth, bool Fill);
+
 /// <summary>
 /// A compiled, immutable, renderer-ready definition. Plans hold resolved values and asset handles only:
 /// no database connection, no SQL, no arbitrary Vault path, no UI object (document 01 §26).

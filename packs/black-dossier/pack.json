@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packId": "naut.black-dossier",
-  "version": "4.0.0",
+  "version": "6.0.0",
   "name": "Black Dossier",
   "author": "secondshift-dv",
   "description": "Briefing and evidence in a cold architectural setting.",
   "license": "CC-BY-4.0 (original definitions/artwork); SIL-OFL-1.1 (fonts)",
-  "minContractVersion": 4,
+  "minContractVersion": 6,
   "assets": [
     {
       "id": "backdrop-atrium",
@@ -1067,19 +1067,7 @@
               },
               {
                 "type": "semantic",
-                "id": "home"
-              },
-              {
-                "type": "semantic",
-                "id": "gallery"
-              },
-              {
-                "type": "semantic",
-                "id": "import"
-              },
-              {
-                "type": "semantic",
-                "id": "settings"
+                "id": "destinations"
               },
               {
                 "type": "semantic",

@@ -1,0 +1,10 @@
+{
+  "id": "builtin.neuterradise.insights.leaderboard",
+  "kind": "insights-leaderboard",
+  "name": "Atelier Leaderboard",
+  "version": "1.0.0",
+  "spec": {
+    "thumbnailSize": 44,
+    "bars": true
+  }
+}

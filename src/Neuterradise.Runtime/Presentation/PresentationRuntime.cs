@@ -131,12 +131,19 @@ public sealed class PresentationRuntime
     /// <summary>Loads packs, compiles definitions, and loads bindings.</summary>
     public async Task InitializeAsync(CancellationToken cancellationToken = default, string? legacyConfigurationTheme = null)
     {
-        await _packs.RecoverPendingAsync(await _store.ReadRecordedPackHashesAsync(cancellationToken).ConfigureAwait(false), cancellationToken).ConfigureAwait(false);
+        var recorded = await _store.ReadRecordedPackHashesAsync(cancellationToken).ConfigureAwait(false);
+        await _packs.RecoverPendingAsync(recorded, cancellationToken).ConfigureAwait(false);
         await Task.Run(() => _packs.LoadAll(), cancellationToken).ConfigureAwait(false);
         foreach (var pack in _packs.Packs)
         {
             try
             {
+                if (pack.Manifest.MinContractVersion == 1 && pack.IsStandaloneAsset)
+                {
+                    if (recorded.TryGetValue(pack.PackId, out var hash) && hash == pack.ContentHash)
+                        await _packs.UpgradeStandaloneAsync(pack, _store.RecordPackAsync, cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
                 await _store.RecordPackAsync(pack, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception exception) when (CatalogDb.IsDatabaseFailure(exception))
@@ -915,14 +922,15 @@ public sealed class PreviewSession
     private IReadOnlyList<string> PackSlots => Context.Surface switch
     {
         CustomizationCategories.Home => HomePackSlots,
+        CustomizationCategories.Insights => [PresentationSlots.InsightsLayout, PresentationSlots.InsightsBackdrop,
+            PresentationSlots.InsightsPodium, PresentationSlots.InsightsLeaderboard, PresentationSlots.InsightsCharts],
         CustomizationCategories.Profile when ProfileWorking is not null => ProfilePackSlots,
         _ => [],
     };
 
     public IReadOnlyList<InstalledPack> CompatibleGlobalPresets() => _runtime.Packs
         .Where(pack => pack.IsUsable && !pack.IsStandaloneAsset
-            && (pack.Origin == PackOrigin.BuiltIn || pack.Manifest.MinContractVersion >= 4
-                && new[] { PresentationSlots.Theme, PresentationSlots.HomeLayout, PresentationSlots.GalleryLayout,
+            && (pack.Origin == PackOrigin.BuiltIn || new[] { PresentationSlots.Theme, PresentationSlots.HomeLayout, PresentationSlots.GalleryLayout,
                     PresentationSlots.ProfileLayout, PresentationSlots.ProfileCard }.All(slot => FirstPackDefinition(pack, slot) is not null)))
         .ToArray();
 
@@ -968,7 +976,7 @@ public sealed class PreviewSession
         if (slots.Count == 0 || !_runtime.PackStore.TryGetPack(packId, out var pack)
             || pack is null || !IsSelectablePack(pack)) return false;
 
-        var scope = Context.Surface == CustomizationCategories.Home ? ScopeKind.Surface : ScopeKind.Profile;
+        var scope = Context.Surface == CustomizationCategories.Profile ? ScopeKind.Profile : ScopeKind.Surface;
         var selections = slots.Select(slot => (Slot: slot, Definition: FirstPackDefinition(pack, slot))).ToArray();
         var found = false;
         foreach (var (slot, definition) in selections)

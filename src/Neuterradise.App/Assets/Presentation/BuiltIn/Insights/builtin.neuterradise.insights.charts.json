@@ -1,0 +1,10 @@
+{
+  "id": "builtin.neuterradise.insights.charts",
+  "kind": "insights-charts",
+  "name": "Atelier Charts",
+  "version": "1.0.0",
+  "spec": {
+    "ringWidth": 16,
+    "fill": true
+  }
+}

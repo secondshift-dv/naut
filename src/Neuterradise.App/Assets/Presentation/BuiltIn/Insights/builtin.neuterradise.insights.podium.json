@@ -1,0 +1,10 @@
+{
+  "id": "builtin.neuterradise.insights.podium",
+  "kind": "insights-podium",
+  "name": "Atelier Podium",
+  "version": "1.0.0",
+  "spec": {
+    "style": "podium",
+    "portraitSize": 112
+  }
+}

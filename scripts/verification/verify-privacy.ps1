@@ -45,11 +45,11 @@ foreach ($file in $files | Where-Object { $_ } | Sort-Object -Unique) {
     }
     # Only the reviewed, source-owned example may be committed as an NTPack.
     # Changed archive bytes require a new content/metadata review; all other packs remain forbidden.
-    if ($file -ceq 'docs/examples/presentation-pack-contract4.ntpack') {
+    if ($file -ceq 'docs/examples/presentation-pack-contract6.ntpack') {
         $examplePath = Join-Path $root $file
         if (-not (Test-Path -LiteralPath $examplePath -PathType Leaf)) {
             [void]$issues.Add("$($file): reviewed example is missing")
-        } elseif ((Get-FileHash -LiteralPath $examplePath -Algorithm SHA256).Hash -ine '4046b5bcd5b994892e961e8745030940cca7b28b247af5c4a5856467d5bf52bc') {
+        } elseif ((Get-FileHash -LiteralPath $examplePath -Algorithm SHA256).Hash -ine '35ddadda17d8bc3992aef1691412251c3e27143b095f7e1a2046dc9287f7a777') {
             [void]$issues.Add("$($file): reviewed example content changed; privacy review required")
         } else {
             $checkedFiles++
@@ -57,6 +57,11 @@ foreach ($file in $files | Where-Object { $_ } | Sort-Object -Unique) {
         continue
     }
     if ($file -match '(?i)(?:^|/)\.env(?:$|\.(?!(?:example|sample|template)$)[^/]+$)|(?:^|/)(?:id_rsa|id_ed25519)(?:$|/)|\.(?:pem|pfx|p12|key|db|sqlite3?|db-wal|db-shm|sqlite3?-(?:wal|shm)|dmp|log|zip|7z|rar|ntpack)$') {
+        # Git lists unstaged deletions as cached files. Never exempt a new or changed index entry.
+        if (-not (Test-Path -LiteralPath (Join-Path $root $file))) {
+            & git -C $root --literal-pathspecs diff --cached --quiet -- $file
+            if ($LASTEXITCODE -eq 0) { continue }
+        }
         [void]$issues.Add("$($file): private or generated file type")
         continue
     }

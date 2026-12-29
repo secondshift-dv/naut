@@ -53,11 +53,15 @@ public sealed partial class ProductRoot
                 UI.Button(UI.T("Gallery.HasImages", "Images"), () => Open(blank with { HasImages = true })),
                 UI.Button(UI.T("Gallery.HasVideos", "Videos"), () => Open(blank with { HasVideos = true })),
                 UI.Button(UI.T("Gallery.HasModels", "3D models"), () => Open(blank with { HasModels = true }))));
-            body.Children.Add(UI.Text(UI.T("Interaction.Saved", "Saved filters"), "control"));
+            var heading = UI.Text(string.Empty, "control");
+            body.Children.Add(heading);
             var input = UI.Input(UI.T("Interaction.FilterName", "Filter name"), string.Empty);
             input.MaxLength = 80;
             var add = UI.Button(UI.T("Interaction.SaveFilter", "Save current filter"));
-            add.IsEnabled = current is not null && saved.Count < SavedGalleryFilters.Capacity;
+            void UpdateSave() => add.IsEnabled = !mutating && current is not null
+                && saved.Count < SavedGalleryFilters.Capacity && !string.IsNullOrWhiteSpace(input.Text);
+            input.TextChanged += (_, _) => UpdateSave();
+            UpdateSave();
             var status = UI.WrappedText(string.Empty, "caption");
             async Task PersistAsync(List<SavedGalleryFilter> next)
             {
@@ -76,11 +80,12 @@ public sealed partial class ProductRoot
                 {
                     mutating = false;
                     list.IsHitTestVisible = true;
-                    add.IsEnabled = current is not null && saved.Count < SavedGalleryFilters.Capacity;
+                    UpdateSave();
                 }
             }
             void Render()
             {
+                heading.Text = $"{UI.T("Interaction.Saved", "Saved filters")} ({saved.Count}/{SavedGalleryFilters.Capacity})";
                 list.Children.Clear();
                 foreach (var entry in saved)
                 {

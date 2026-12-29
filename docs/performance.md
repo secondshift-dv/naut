@@ -2,6 +2,10 @@
 
 Measured 25 November 2026. Tables follow test type and chronological run order; repeated tests of the same version remain separate. Source builds are not release binaries. All measurements use isolated fixtures, not production Vaults.
 
+## Insights in v0.1.1
+
+Insights reads the catalog on demand. It does not poll in the background. Leaving the page cancels the active query. Overview groups media by owner once and reuses those counts for collection records.
+
 ## Test environment
 
 | Parameter | Recorded condition |

@@ -27,7 +27,9 @@ try {
     }
     & dotnet @restore
     if ($LASTEXITCODE -ne 0) { throw 'Pack probe restore failed.' }
-    & dotnet run --project $projectPath -c Release -r win-x64 --no-restore -- $repositoryRoot ([IO.Path]::GetFullPath($OutputDirectory))
+    & dotnet build $projectPath -c Release -r win-x64 -m:1 --no-restore
+    if ($LASTEXITCODE -ne 0) { throw 'Curated pack probe build failed.' }
+    & dotnet run --project $projectPath -c Release -r win-x64 --no-build --no-restore -- $repositoryRoot ([IO.Path]::GetFullPath($OutputDirectory))
     if ($LASTEXITCODE -ne 0) { throw 'Curated pack verification failed.' }
 }
 finally { Pop-Location }

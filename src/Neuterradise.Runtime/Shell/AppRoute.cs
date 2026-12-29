@@ -35,6 +35,8 @@ public sealed record GalleryOriginState(
 
 public sealed record GalleryRoute(GalleryOriginState? Origin = null) : AppRoute;
 
+public sealed record InsightsRoute : AppRoute;
+
 public sealed record ImportRoute : AppRoute;
 
 public enum SettingsSection
@@ -94,6 +96,7 @@ public static class NavigationContextResolver
     public static AppRoute OwningTopLevel(AppRoute route) => route switch
     {
         HomeRoute => new HomeRoute(),
+        InsightsRoute => new InsightsRoute(),
         GalleryRoute or ProfileRoute => new GalleryRoute(),
         ImportRoute => new ImportRoute(),
         SettingsRoute or TrashRoute or VaultHealthRoute or FaceReviewRoute => new SettingsRoute(),
@@ -103,6 +106,7 @@ public static class NavigationContextResolver
     public static IReadOnlyList<BreadcrumbItem> Breadcrumb(AppRoute route) => route switch
     {
         HomeRoute => [new(SurfaceText.Get("Nav.Home", "Home"))],
+        InsightsRoute => [new(SurfaceText.Get("Nav.Insights", "Insights"))],
         GalleryRoute => [new(SurfaceText.Get("Nav.Gallery", "Gallery"))],
         ImportRoute => [new(SurfaceText.Get("Nav.Import", "Import"))],
         SettingsRoute settings => SettingsBreadcrumb(settings),

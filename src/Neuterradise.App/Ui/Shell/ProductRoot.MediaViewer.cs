@@ -136,6 +136,12 @@ public sealed partial class ProductRoot
             return;
         }
         var first = _comparisonMedia.Value;
+        CompareMedia(first, id);
+    }
+
+    internal void CompareMedia(Guid first, Guid id)
+    {
+        if (!InteractionAvailable || first == Guid.Empty || id == Guid.Empty || first == id) return;
         _services.RunUserAction(CompareMediaAsync(first, id), "Interaction.CompareMedia", UI.T("Inspector.PreviewUnavailable", "Preview unavailable"));
     }
 

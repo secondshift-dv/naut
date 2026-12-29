@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "packId": "conceal",
-  "version": "4.0.0",
+  "version": "6.0.0",
   "name": "Conceal",
   "description": "A quiet index with deliberately limited information at rest.",
-  "minContractVersion": 4,
+  "minContractVersion": 6,
   "assets": [
     {
       "id": "backdrop-paper",
@@ -916,23 +916,9 @@
               },
               {
                 "type": "semantic",
-                "id": "home",
-                "column": 1
-              },
-              {
-                "type": "semantic",
-                "id": "gallery",
-                "column": 2
-              },
-              {
-                "type": "semantic",
-                "id": "import",
-                "column": 3
-              },
-              {
-                "type": "semantic",
-                "id": "settings",
-                "column": 4
+                "id": "destinations",
+                "column": 1,
+                "columnSpan": 4
               },
               {
                 "type": "semantic",

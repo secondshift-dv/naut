@@ -37,7 +37,7 @@ public sealed partial class PresentationCompiler
 
     /// <summary>Compiles (or returns the cached plan for) one definition. Returns null when it fails closed.</summary>
     public CompiledDefinition? Compile(InstalledPack pack, PresentationDefinition definition) =>
-        _cache.GetOrAdd((pack.PackId, definition.Id, pack.ContentHash), cacheKey =>
+        pack.Manifest.MinContractVersion != PresentationContract.Version ? null : _cache.GetOrAdd((pack.PackId, definition.Id, pack.ContentHash), cacheKey =>
         {
             var compiled = CompileCore(pack.Manifest, pack.Origin, definition, _assets, _themes, out _, pack.ContentHash);
             var identity = $"pack-art:{pack.PackId}:{cacheKey.Hash}:{definition.Id}";
@@ -54,6 +54,9 @@ public sealed partial class PresentationCompiler
     /// <summary>Install-time validation: compiles every definition without an asset store.</summary>
     public static IReadOnlyList<PackDiagnostic> ValidateDefinitions(PresentationPackManifest manifest)
     {
+        if (manifest.MinContractVersion != PresentationContract.Version)
+            return [new(manifest.MinContractVersion < PresentationContract.Version ? PackDiagnosticCodes.ContractRetired : PackDiagnosticCodes.ContractTooNew,
+                manifest.PackId, $"Rendering requires Contract {PresentationContract.Version}.")];
         var diagnostics = new List<PackDiagnostic>();
         var themes = new ThemeLoader();
         foreach (var definition in manifest.Definitions.Where(d => DefinitionKinds.IsKnown(d.Kind)))
@@ -93,6 +96,19 @@ public sealed partial class PresentationCompiler
                 DefinitionKinds.Backdrop => CompileBackdrop(spec, context),
                 DefinitionKinds.HomeLayout => CompileHomeLayout(spec, context),
                 DefinitionKinds.SpotlightStyle => CompileSpotlight(spec, context),
+                DefinitionKinds.InsightsLayout => new InsightsLayoutPlan(
+                    context.Number(spec, "spacing", 20, 8, 36), context.Number(spec, "maxWidth", 1320, 800, 1800),
+                    context.Bool(spec, "recordsFirst", true)),
+                DefinitionKinds.InsightsPodium => new InsightsPodiumPlan(
+                    context.Enum(spec, "style", ["podium", "row", "list"], "podium"),
+                    context.Number(spec, "portraitSize", 112, 56, 164),
+                    context.Color(spec, "gold", "#FFE4BF79"), context.Color(spec, "silver", "#FFB6C8DC"),
+                    context.Color(spec, "bronze", "#FFD89A79")),
+                DefinitionKinds.InsightsLeaderboard => new InsightsLeaderboardPlan(
+                    context.Number(spec, "thumbnailSize", 44, 28, 68), context.Bool(spec, "bars", true)),
+                DefinitionKinds.InsightsCharts => new InsightsChartsPlan(
+                    context.Color(spec, "accent", "token:accent"), context.Number(spec, "ringWidth", 16, 6, 30),
+                    context.Bool(spec, "fill", true)),
                 DefinitionKinds.GalleryLayout => CompileGalleryLayout(spec, context),
                 DefinitionKinds.ProfileCard => CompileCard(spec, context),
                 DefinitionKinds.ProfileLayout => CompileProfileLayout(spec, context),
@@ -199,23 +215,20 @@ public sealed partial class PresentationCompiler
         string? dropzone = null;
         if (spec.TryGetProperty("importDropzoneArtwork", out _))
         {
-            if (context.ContractVersion < 4)
-                context.Error("importDropzoneArtwork", "Import dropzone artwork requires Contract 4.");
-            else
-                dropzone = context.Asset(context.String(spec, "importDropzoneArtwork", ""), PackAssetKind.Image, "importDropzoneArtwork");
+            dropzone = context.Asset(context.String(spec, "importDropzoneArtwork", ""), PackAssetKind.Image, "importDropzoneArtwork");
         }
         InspectorPhonePlan? phone = null;
         if (spec.TryGetProperty("inspectorPhone", out var phoneSpec))
         {
-            if (context.ContractVersion < 4 || phoneSpec.ValueKind != JsonValueKind.Object)
-                context.Error("inspectorPhone", "The Media Inspector phone shell requires Contract 4 and an object.");
+            if (phoneSpec.ValueKind != JsonValueKind.Object)
+                context.Error("inspectorPhone", "The Media Inspector phone shell requires Contract 6 and an object.");
             else phone = new InspectorPhonePlan(
                 context.Asset(context.String(phoneSpec, "brandArtwork", ""), PackAssetKind.Image, "inspectorPhone.brandArtwork"),
                 context.Color(phoneSpec, "bezel", "#FF100D18"),
                 context.Color(phoneSpec, "rim", "token:borderStrong"));
         }
         InspectorPresentationPlan? inspector = null;
-        if (Contract5Object(spec, context, "inspector", "previewFraction", "previewMin", "previewMax",
+        if (ReadScopedObject(spec, context, "inspector", "previewFraction", "previewMin", "previewMax",
             "background", "border", "previewFill", "previewBorder", "previewRadius") is { } inspectorSpec)
         {
             if (phone is not null) context.Error("inspector", "Standard Inspector styling cannot be combined with the phone shell.");
@@ -360,23 +373,17 @@ public sealed partial class PresentationCompiler
                 var plan = new HomeRailPlan(
                     context.Enum(rail, "id", RailIds, "recent"),
                     context.Bool(rail, "visible", true),
-                    context.Enum(rail, "style", context.ContractVersion >= 4
-                        ? ["poster", "tile", "compact", "strip", "cover-only", "hud"]
-                        : ["poster", "tile", "compact", "strip"], "tile"),
+                    context.Enum(rail, "style", ["poster", "tile", "compact", "strip", "cover-only", "hud"], "tile"),
                     (int)context.Number(rail, "maxItems", 12, 3, 24))
                 {
-                    CoverScale = context.ContractVersion >= 4
-                        ? context.Number(rail, "coverScale", 1, 0.5, 1) : 1,
-                    Motion = context.ContractVersion >= 4
-                        ? context.Enum(rail, "motion", ["static", "reel"], "static") : "static",
-                    ReelSpeed = context.ContractVersion >= 4
-                        ? context.Number(rail, "reelSpeed", 24, 8, 60) : 24,
+                    CoverScale = context.Number(rail, "coverScale", 1, 0.5, 1),
+                    Motion = context.Enum(rail, "motion", ["static", "reel"], "static"),
+                    ReelSpeed = context.Number(rail, "reelSpeed", 24, 8, 60),
                     Aperture = ReadAperture(rail, context),
                     Visuals = ReadComponentVisuals(rail, context, media: false, textOnly: ["name", "count"], nameMaxSize: 20),
                     Gap = rail.TryGetProperty("gap", out _) ? context.Number(rail, "gap", 10, 0, 48) : null,
                 };
-                if (plan.Gap is not null && context.ContractVersion < 5)
-                    context.Error("rails.gap", "Authored rail gap requires Contract 5.");
+
                 if ((plan.Aperture is not null || plan.Visuals is not null || plan.Gap is not null)
                     && plan.Id is not ("recent" or "favorites" or "profiles"))
                     context.Error("rails", "Aperture, captions and gap are supported on Profile rails only.");
@@ -387,7 +394,7 @@ public sealed partial class PresentationCompiler
         }
 
         var surface = CompileSurface(spec, context, DefinitionKinds.HomeLayout);
-        var stage = context.ContractVersion >= 4 && context.Bool(spec, "viewportStage", false);
+        var stage = context.Bool(spec, "viewportStage", false);
         if (stage && (surface is not { Kind: "canvas", Modular: true, Narrow: null } || surface.Padding != 0))
             context.Error("viewportStage", "A viewport stage requires a single unpadded modular canvas.");
         return new HomeLayoutPlan(
@@ -399,9 +406,7 @@ public sealed partial class PresentationCompiler
     }
 
     private static SpotlightPlan CompileSpotlight(JsonElement spec, SpecContext context) => new(
-        context.Enum(spec, "composition", context.ContractVersion >= 4
-            ? ["cinematic-left", "centered-poster", "split-glass", "editorial", "storefront", "snapshot", "cinema", "marquee"]
-            : ["cinematic-left", "centered-poster", "split-glass", "editorial", "storefront", "snapshot", "cinema"], "cinematic-left"),
+        context.Enum(spec, "composition", ["cinematic-left", "centered-poster", "split-glass", "editorial", "storefront", "snapshot", "cinema", "marquee"], "cinematic-left"),
         context.Enum(spec, "motion", ["ken-burns", "parallax-drift", "still"], "ken-burns"),
         context.Enum(spec, "transition", ["crossfade-depth", "slide", "fade"], "crossfade-depth"),
         context.Number(spec, "rotationSeconds", 12, 10, 60),
@@ -420,10 +425,10 @@ public sealed partial class PresentationCompiler
     private static MarqueePlan ReadMarquee(JsonElement spec, SpecContext context)
     {
         if (!spec.TryGetProperty("marquee", out var marquee)) return new();
-        if (context.ContractVersion < 4 || marquee.ValueKind != JsonValueKind.Object
+        if (marquee.ValueKind != JsonValueKind.Object
             || !string.Equals(context.String(spec, "composition", ""), "marquee", StringComparison.OrdinalIgnoreCase))
         {
-            context.Error("marquee", "Marquee options require a Contract 4 marquee composition.");
+            context.Error("marquee", "Marquee options require a Contract 6 marquee composition.");
             return new();
         }
         return new(
@@ -433,7 +438,7 @@ public sealed partial class PresentationCompiler
             context.Bool(marquee, "showMetadata", true),
             context.Color(marquee, "textColor", "token:textInverse"))
         {
-            OpenButtonStyle = ReadSceneButtonStyle(marquee, context, context.ContractVersion >= 5),
+            OpenButtonStyle = ReadSceneButtonStyle(marquee, context, true),
         };
     }
 
@@ -463,8 +468,8 @@ public sealed partial class PresentationCompiler
         GalleryScenePlan? scene = null;
         if (spec.TryGetProperty("scene", out var authored))
         {
-            if (context.ContractVersion < 4 || authored.ValueKind != JsonValueKind.Object)
-                context.Error("scene", "Gallery architecture requires Contract 4.");
+            if (authored.ValueKind != JsonValueKind.Object)
+                context.Error("scene", "Gallery architecture requires Contract 6.");
             else
             {
                 BackdropPlan? ReadEnvironment(string name)
@@ -498,7 +503,7 @@ public sealed partial class PresentationCompiler
                 if (viewportArtwork is not null && background is not null)
                     context.Error("scene.viewportArtwork", "Use either viewport artwork or a field background.");
                 GalleryViewportMotionPlan? viewportMotion = null;
-                if (Contract5Object(authored, context, "viewportMotion", "asset", "position", "motion") is { } motionSpec)
+                if (ReadScopedObject(authored, context, "viewportMotion", "asset", "position", "motion") is { } motionSpec)
                 {
                     if (viewportArtwork is null)
                         context.Error("scene.viewportMotion", "Viewport motion requires viewportArtwork.");
@@ -534,7 +539,7 @@ public sealed partial class PresentationCompiler
             }
         }
         GalleryResponsivePlan? responsive = null;
-        if (Contract5Object(spec, context, "responsive", "referenceWidth", "narrowWidth", "narrowMaxColumns", "columnSizing") is { } responsiveSpec)
+        if (ReadScopedObject(spec, context, "responsive", "referenceWidth", "narrowWidth", "narrowMaxColumns", "columnSizing") is { } responsiveSpec)
         {
             if (primitive is not (CollectionPrimitives.Grid or CollectionPrimitives.UniformGrid or CollectionPrimitives.AdaptiveWall or CollectionPrimitives.Shelves))
                 context.Error("responsive", "Responsive column geometry requires a grid or shelf.");
@@ -566,8 +571,8 @@ public sealed partial class PresentationCompiler
         ProfilePaperPlan? paper = null;
         if (spec.TryGetProperty("paper", out var paperSpec))
         {
-            if (context.ContractVersion < 4 || paperSpec.ValueKind != JsonValueKind.Object)
-                context.Error("paper", "A paper surface requires a Contract 4 object.");
+            if (paperSpec.ValueKind != JsonValueKind.Object)
+                context.Error("paper", "A paper surface requires a Contract 6 object.");
             else
             {
                 string Solid(string key, string fallback)
@@ -611,7 +616,7 @@ public sealed partial class PresentationCompiler
             if (paper is not null && scene is not { Modular: true })
                 context.Error("paper", "Paper surfaces require a modular scene.");
             var tools = ReadProfileTools(spec, context);
-            if (context.ContractVersion >= 5 && scene?.Narrow is { } narrow && scene.HasRegion("profile-tools") != narrow.HasRegion("profile-tools"))
+            if (scene?.Narrow is { } narrow && scene.HasRegion("profile-tools") != narrow.HasRegion("profile-tools"))
                 context.Error("tools", "Both arrangements must retain the same independent Profile Tools region.");
             return new(layout, scene, CompileArtwork(spec, context, "bannerArtwork"), paper)
             {
@@ -660,8 +665,7 @@ public sealed partial class PresentationCompiler
             "metadataPlacement",
             ["hover-overlay", "persistent-overlay", "below", "side", "hidden", "live-overlay"],
             "hover-overlay");
-        if (placement == "live-overlay" && context.ContractVersion < 4)
-            context.Error("metadataPlacement", "Live media overlays require Contract 4.");
+
         var frameStyle = context.Enum(
             spec,
             "frameStyle",
@@ -677,8 +681,8 @@ public sealed partial class PresentationCompiler
         MediaCollectionPlan? collection = null;
         if (spec.TryGetProperty("collection", out var collectionSpec))
         {
-            if (context.ContractVersion < 4 || collectionSpec.ValueKind != JsonValueKind.Object)
-                context.Error("collection", "Authored media collection geometry requires Contract 4.");
+            if (collectionSpec.ValueKind != JsonValueKind.Object)
+                context.Error("collection", "Authored media collection geometry requires Contract 6.");
             else collection = new(context.Enum(collectionSpec, "layout", ["grid", "editorial"], "grid"),
                 (int)context.Number(collectionSpec, "maxColumns", 12, 1, 12),
                 context.Number(collectionSpec, "rowSpacing", 10, 0, 48),
@@ -689,15 +693,15 @@ public sealed partial class PresentationCompiler
         }
 
         if (spec.TryGetProperty("showDecorativeHeart", out var decorativeHeart)
-            && (context.ContractVersion < 4 || decorativeHeart.ValueKind is not (JsonValueKind.True or JsonValueKind.False)))
-            context.Error("showDecorativeHeart", "Expected a boolean on a Contract 4 Media Layout.");
+            && (decorativeHeart.ValueKind is not (JsonValueKind.True or JsonValueKind.False)))
+            context.Error("showDecorativeHeart", "Expected a boolean on a Contract 6 Media Layout.");
 
         string? artworkOverlayPath = null;
         string? artworkOverlayIdentity = null;
         if (spec.TryGetProperty("artworkOverlay", out var overlaySpec))
         {
-            if (context.ContractVersion < 5 || overlaySpec.ValueKind != JsonValueKind.String)
-                context.Error("artworkOverlay", "Media artwork overlay requires a Contract 5 Image asset id.");
+            if (overlaySpec.ValueKind != JsonValueKind.String)
+                context.Error("artworkOverlay", "Media artwork overlay requires a Contract 6 Image asset id.");
             else
             {
                 var overlay = overlaySpec.GetString()!;
@@ -707,7 +711,7 @@ public sealed partial class PresentationCompiler
         }
 
         LiveMetadataPresentationPlan? liveMetadata = null;
-        if (Contract5Object(spec, context, "liveMetadata", "scrim", "labels", "dimensionsColor", "durationColor", "typeColor",
+        if (ReadScopedObject(spec, context, "liveMetadata", "scrim", "labels", "dimensionsColor", "durationColor", "typeColor",
                 "dimensionsValueColor", "durationValueColor", "typeValueColor") is { } live)
         {
             if (placement != "live-overlay") context.Error("liveMetadata", "Live metadata styling requires live-overlay.");
@@ -837,8 +841,8 @@ public sealed partial class PresentationCompiler
         CompositionNode? hoverRoot = null;
         if (spec.TryGetProperty("hoverComposition", out var hoverComposition))
         {
-            if (context.ContractVersion < 4 || hoverComposition.ValueKind != JsonValueKind.Object || hover != "banner")
-                context.Error("hoverComposition", "An independent Banner hover composition requires Contract 4 and hover: banner.");
+            if (hoverComposition.ValueKind != JsonValueKind.Object || hover != "banner")
+                context.Error("hoverComposition", "An independent Banner hover composition requires Contract 6 and hover: banner.");
             else
                 hoverRoot = CompileNode(hoverComposition, context, "hoverComposition", 0);
             if (hoverRoot is not CardCanvasNode || root is not CardCanvasNode
@@ -892,8 +896,7 @@ public sealed partial class PresentationCompiler
         }
 
         var type = context.Enum(node, "type", NodeTypes, "stack");
-        if (context.ContractVersion < 4 && (type is "canvas" or "asset" || node.TryGetProperty("position", out _)))
-            context.Error(at, "Card canvas artwork requires Contract 4.");
+
         var layout = new NodeLayout(
             MarginLeft: Margin(node, context, 0),
             MarginTop: Margin(node, context, 1),
@@ -931,8 +934,8 @@ public sealed partial class PresentationCompiler
         }
 
         var ratingStyle = type == "badge" && context.OptionalString(node, "style") == "stars";
-        if (ratingStyle && (context.ContractVersion < 4 || context.OptionalString(node, "slot") != SemanticSlots.ProfileRating))
-            context.Error(at, "Stars are a Contract 4 Profile rating badge.");
+        if (ratingStyle && (context.OptionalString(node, "slot") != SemanticSlots.ProfileRating))
+            context.Error(at, "Stars are a Contract 6 Profile rating badge.");
         CardCanvasNode Canvas()
         {
             var children = Children();
@@ -972,9 +975,9 @@ public sealed partial class PresentationCompiler
                 context.Enum(node, "align", ["left", "center", "right"], "left"),
                 context.Bool(node, "onMedia", false))
             {
-                OutlineColor = node.TryGetProperty("outlineColor", out _) && context.ContractVersion >= 4
+                OutlineColor = node.TryGetProperty("outlineColor", out _)
                     ? context.Color(node, "outlineColor", "#FF000000") : null,
-                OutlineWidth = context.ContractVersion >= 4 ? context.Number(node, "outlineWidth", 1, 0.5, 2) : 1,
+                OutlineWidth = context.Number(node, "outlineWidth", 1, 0.5, 2),
             },
             "image" => new ImageNode(layout,
                 context.Slot(node, "slot", at),
@@ -1037,7 +1040,6 @@ public sealed partial class PresentationCompiler
 
     private sealed class SpecContext(PresentationPackManifest manifest, PresentationDefinition definition, IPresentationAssetStore? assets, string? contentHash)
     {
-        public int ContractVersion => Manifest.MinContractVersion;
         public string? ContentHash { get; } = contentHash;
         private readonly List<PackDiagnostic> _diagnostics = [];
 

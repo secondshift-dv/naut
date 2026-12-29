@@ -9,7 +9,7 @@ namespace Neuterradise.App.Presentation;
 public static class PresentationContract
 {
     /// <summary>The contract version this renderer implements.</summary>
-    public const int Version = 5;
+    public const int Version = 6;
 
     /// <summary>The Presentation Pack manifest schema this build reads.</summary>
     public const int PackSchemaVersion = 1;
@@ -36,6 +36,10 @@ public static class DefinitionKinds
     public const string HomeLayout = "home-layout";
     public const string Backdrop = "backdrop";
     public const string SpotlightStyle = "spotlight-style";
+    public const string InsightsLayout = "insights-layout";
+    public const string InsightsPodium = "insights-podium";
+    public const string InsightsLeaderboard = "insights-leaderboard";
+    public const string InsightsCharts = "insights-charts";
     public const string GalleryLayout = "gallery-layout";
     public const string ProfileCard = "profile-card";
     public const string ProfileLayout = "profile-layout";
@@ -51,6 +55,10 @@ public static class DefinitionKinds
         [HomeLayout] = DefinitionFamily.Structural,
         [Backdrop] = DefinitionFamily.MotionEnvironment,
         [SpotlightStyle] = DefinitionFamily.Visual,
+        [InsightsLayout] = DefinitionFamily.Structural,
+        [InsightsPodium] = DefinitionFamily.Visual,
+        [InsightsLeaderboard] = DefinitionFamily.Visual,
+        [InsightsCharts] = DefinitionFamily.Visual,
         [GalleryLayout] = DefinitionFamily.Structural,
         [ProfileCard] = DefinitionFamily.Visual,
         [ProfileLayout] = DefinitionFamily.Structural,
@@ -126,8 +134,9 @@ public static class CustomizationCategories
     public const string Appearance = "appearance";
     public const string Home = "home";
     public const string Gallery = "gallery";
+    public const string Insights = "insights";
     public const string Profile = "profile";
-    public static IReadOnlyList<string> Ordered { get; } = [Home, Gallery, Profile];
+    public static IReadOnlyList<string> Ordered { get; } = [Home, Gallery, Insights, Profile];
 }
 
 /// <summary>
@@ -161,6 +170,11 @@ public static class PresentationSlots
     public const string HomeLayout = "home.layout";
     public const string HomeBackdrop = "home.backdrop";
     public const string HomeSpotlight = "home.spotlight";
+    public const string InsightsLayout = "insights.layout";
+    public const string InsightsBackdrop = "insights.backdrop";
+    public const string InsightsPodium = "insights.podium";
+    public const string InsightsLeaderboard = "insights.leaderboard";
+    public const string InsightsCharts = "insights.charts";
     public const string GalleryLayout = "gallery.layout";
     public const string ProfileCard = "profile.card";
     public const string ProfileLayout = "profile.layout";
@@ -209,6 +223,21 @@ public static class PresentationSlots
             "Composition and motion of the featured Profile.", SurfaceOnly, "home",
             BuiltInPresentationCatalog.DefaultFor(HomeSpotlight), EditorKind.DefinitionChooser),
 
+        new(InsightsLayout, DefinitionKinds.InsightsLayout, CustomizationCategories.Insights, "Insights.Layout", "Layout",
+            "Insights layout.", SurfaceOnly, "insights",
+            BuiltInPresentationCatalog.DefaultFor(InsightsLayout), EditorKind.DefinitionChooser),
+        new(InsightsBackdrop, DefinitionKinds.Backdrop, CustomizationCategories.Insights, "Insights.Backdrop", "Backdrop",
+            "Insights backdrop.", SurfaceOnly, "insights",
+            BuiltInPresentationCatalog.DefaultFor(InsightsBackdrop), EditorKind.DefinitionChooser),
+        new(InsightsPodium, DefinitionKinds.InsightsPodium, CustomizationCategories.Insights, "Insights.Podium", "Podium",
+            "Insights podium.", SurfaceOnly, "insights",
+            BuiltInPresentationCatalog.DefaultFor(InsightsPodium), EditorKind.DefinitionChooser),
+        new(InsightsLeaderboard, DefinitionKinds.InsightsLeaderboard, CustomizationCategories.Insights, "Insights.Leaderboard", "Leaderboard",
+            "Insights leaderboard.", SurfaceOnly, "insights",
+            BuiltInPresentationCatalog.DefaultFor(InsightsLeaderboard), EditorKind.DefinitionChooser),
+        new(InsightsCharts, DefinitionKinds.InsightsCharts, CustomizationCategories.Insights, "Insights.Charts", "Charts",
+            "Insights charts.", SurfaceOnly, "insights",
+            BuiltInPresentationCatalog.DefaultFor(InsightsCharts), EditorKind.DefinitionChooser),
         new(GalleryLayout, DefinitionKinds.GalleryLayout, CustomizationCategories.Gallery, "Customize.Gallery.Layout", "Gallery Layout",
             "Search, filters, collection layout and virtualized browsing. Each Profile owns its Card composition.", SurfaceOnly, "gallery",
             BuiltInPresentationCatalog.DefaultFor(GalleryLayout), EditorKind.DefinitionChooser),

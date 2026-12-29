@@ -1044,6 +1044,52 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
         }
     }
 
+    private FrameworkElement ShowEditor(UIElement body, double width, Button save, Button close,
+        Func<bool> changed, Func<Task> persist, Action discard)
+    {
+        var dialogs = Services.Root!.Dialogs;
+        var saving = false;
+        FrameworkElement? editor = null;
+        async void Save()
+        {
+            if (saving || !save.IsEnabled || editor is null || !dialogs.IsTop(editor)) return;
+            saving = true;
+            try { await persist().ConfigureAwait(true); }
+            finally { saving = false; }
+        }
+
+        bool CanDismiss()
+        {
+            if (saving) return false;
+            if (!changed()) return true;
+            var keep = UI.Button(UI.T("Overlay.Cancel", "Cancel"));
+            var drop = UI.Button(UI.T("Customize.Discard", "Discard"), null, ButtonKind.Destructive);
+            var commit = UI.Button(UI.T("Common.Save", "Save"), null, ButtonKind.Primary);
+            commit.IsEnabled = save.IsEnabled;
+            var prompt = dialogs.Show(UI.V(12,
+                UI.Text(UI.T("Profile.SaveBeforeClosing", "Save changes before closing?"), "section-title"),
+                UI.Wrap(6, keep, drop, commit)), 460, () => { });
+            keep.Click += (_, _) => dialogs.Close(prompt);
+            drop.Click += (_, _) => dialogs.Close(prompt, () => dialogs.Close(editor!, discard));
+            commit.Click += (_, _) => dialogs.Close(prompt, Save);
+            return false;
+        }
+
+        editor = dialogs.Show(body, width, discard, dismissOnScrim: true, canDismiss: CanDismiss);
+        close.Click += (_, _) => { if (dialogs.IsTop(editor)) dialogs.TryDismissTop(); };
+        save.Click += (_, _) => Save();
+        save.Tip(UI.T("Common.Save", "Save") + " (Ctrl+S)");
+        var shortcut = new KeyboardAccelerator { Key = Windows.System.VirtualKey.S, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        shortcut.Invoked += (_, args) =>
+        {
+            if (!dialogs.IsTop(editor)) return;
+            args.Handled = true;
+            Save();
+        };
+        editor.KeyboardAccelerators.Add(shortcut);
+        return editor;
+    }
+
     private async Task EditPrivateNoteAsync()
     {
         var originalNotes = _vm.Notes;
@@ -1076,16 +1122,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
             completion.TrySetResult();
         }
 
-        var close = UI.IconButton(
-            "icon.action.close",
-            UI.T("Common.Close", "Close"),
-            () =>
-            {
-                if (dialog is not null)
-                {
-                    Services.Root!.Dialogs.Close(dialog, CloseNote);
-                }
-            });
+        var close = UI.IconButton("icon.action.close", UI.T("Common.Close", "Close"));
         var header = UI.Grid(
             "auto",
             "*,auto",
@@ -1095,7 +1132,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
                 UI.Text(UI.T("Profile.PrivateNote.Description", "A private note for this Profile. It does not appear in presentation layouts."), "caption", "textSecondary", 2)).At(0, 0),
             close.At(0, 1));
 
-        dialog = Services.Root!.Dialogs.Show(
+        dialog = ShowEditor(
             UI.V(
                 14,
                 header,
@@ -1108,10 +1145,9 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
                 status,
                 save.Align(HorizontalAlignment.Right)),
             560,
-            onDismiss: CloseNote,
-            dismissOnScrim: true);
+            save, close, () => note.Text != (originalNotes ?? string.Empty), SaveNoteAsync, CloseNote);
 
-        save.Click += async (_, _) =>
+        async Task SaveNoteAsync()
         {
             save.IsEnabled = false;
             status.Visibility = Visibility.Collapsed;
@@ -1119,7 +1155,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
             var saved = await _vm.SavePrivateNotesAsync(note.Text, originalNotes).ConfigureAwait(true);
             if (saved)
             {
-                Services.Root!.Dialogs.Close(dialog, CloseNote);
+                Services.Root!.Dialogs.Close(dialog!, CloseNote);
                 return;
             }
 
@@ -1127,7 +1163,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
             status.Visibility = Visibility.Visible;
             note.IsEnabled = true;
             UpdateNoteCount();
-        };
+        }
 
         await completion.Task.ConfigureAwait(true);
     }
@@ -1388,16 +1424,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
         var status = UI.WrappedText(string.Empty, "caption", "danger");
         status.Visibility = Visibility.Collapsed;
         var save = UI.Button(UI.T("Common.Save", "Save"), null, ButtonKind.Primary);
-        var close = UI.IconButton(
-            "icon.action.close",
-            UI.T("Common.Close", "Close"),
-            () =>
-            {
-                if (dialog is not null)
-                {
-                    Services.Root!.Dialogs.Close(dialog, DismissEdit);
-                }
-            });
+        var close = UI.IconButton("icon.action.close", UI.T("Common.Close", "Close"));
         var header = UI.Grid(
             "auto",
             "*,auto",
@@ -1407,7 +1434,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
                 UI.Text(UI.T("Profile.Edit.Description", "Edit Profile identity and descriptive metadata."), "caption", "textSecondary", 2)).At(0, 0),
             close.At(0, 1));
 
-        dialog = Services.Root!.Dialogs.Show(
+        dialog = ShowEditor(
             UI.V(
                 10,
                 header,
@@ -1416,17 +1443,16 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
                 status,
                 save.Align(HorizontalAlignment.Right)),
             720,
-            onDismiss: DismissEdit,
-            dismissOnScrim: true);
+            save, close, () => _vm.HasUnsavedMetadataChanges, SaveEditAsync, DismissEdit);
 
-        save.Click += async (_, _) =>
+        async Task SaveEditAsync()
         {
             save.IsEnabled = false;
             status.Visibility = Visibility.Collapsed;
             await _vm.SaveMetadataAsync().ConfigureAwait(true);
             if (!_vm.IsEditingMetadata)
             {
-                Services.Root!.Dialogs.Close(dialog, () => completion.TrySetResult());
+                Services.Root!.Dialogs.Close(dialog!, () => completion.TrySetResult());
                 return;
             }
 
@@ -1434,7 +1460,7 @@ public sealed class ProfileSurface : Surface, ITopBarCustomizableSurface
                 ?? UI.T("Profile.Metadata.Failed", "Profile metadata could not be updated.");
             status.Visibility = Visibility.Visible;
             save.IsEnabled = true;
-        };
+        }
 
         await completion.Task.ConfigureAwait(true);
     }

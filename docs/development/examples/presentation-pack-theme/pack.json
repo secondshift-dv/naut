@@ -6,7 +6,7 @@
   "author": "Example",
   "description": "A single custom theme with its full validated palette and typography.",
   "license": "CC0-1.0",
-  "minContractVersion": 1,
+  "minContractVersion": 6,
   "assets": [],
   "definitions": [
     {

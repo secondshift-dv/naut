@@ -272,11 +272,19 @@ public sealed class MediaGridPanel : IDisposable
             _vm.SetSelectedFavoritesAsync(true), "MediaGridPanel.FavoriteSelected", UI.T("Profile.FavoriteFailed", "The favorite state could not be saved.")));
         var remove = UI.Button(UI.T("Media.Selection.Unfavorite", "Unfavorite selected"), () => _services.RunUserAction(
             _vm.SetSelectedFavoritesAsync(false), "MediaGridPanel.UnfavoriteSelected", UI.T("Profile.FavoriteFailed", "The favorite state could not be saved.")));
-        var selection = UI.Wrap(6, count, add, remove, UI.Button(UI.T("Common.Clear", "Clear"), _vm.Selection.Clear, ButtonKind.Ghost));
+        var compare = UI.Button(UI.T("Interaction.Compare", "Compare"), () =>
+        {
+            if (_vm.Selection.Count != 2) return;
+            var pair = _vm.Cards.Where(card => _vm.Selection.IsSelected(card.MediaId)).Take(2).ToArray();
+            if (pair.Length == 2) _services.Root?.CompareMedia(pair[0].MediaId, pair[1].MediaId);
+        }, ButtonKind.Ghost);
+        var selection = UI.Wrap(6, count, compare, add, remove, UI.Button(UI.T("Common.Clear", "Clear"), _vm.Selection.Clear, ButtonKind.Ghost));
         void UpdateSelection(object? sender, EventArgs args)
         {
             count.Text = UI.F("Media.Selection.Count", "{0} selected", _vm.Selection.Count);
-            selection.Visibility = _vm.Selection.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            compare.Visibility = _vm.Selection.Count == 2 ? Visibility.Visible : Visibility.Collapsed;
+            add.Visibility = remove.Visibility = _vm.Selection.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+            selection.Visibility = _vm.Selection.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             add.IsEnabled = remove.IsEnabled = !_vm.IsBulkFavoriteBusy;
         }
         _bag.Add(Observe.Props(_vm, () => UpdateSelection(null, EventArgs.Empty), nameof(MediaGridViewModel.IsBulkFavoriteBusy)));

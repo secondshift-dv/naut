@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packId": "neuterradise.celestial",
-  "version": "4.0.0",
+  "version": "6.0.0",
   "name": "Nightfall Murim",
   "author": "secondshift-dv",
   "description": "A nocturnal mountain sect told in sequential panels.",
   "license": "CC-BY-4.0",
-  "minContractVersion": 4,
+  "minContractVersion": 6,
   "assets": [
     {
       "id": "citadel",
@@ -1018,23 +1018,9 @@
               },
               {
                 "type": "semantic",
-                "id": "home",
-                "column": 1
-              },
-              {
-                "type": "semantic",
-                "id": "gallery",
-                "column": 2
-              },
-              {
-                "type": "semantic",
-                "id": "import",
-                "column": 3
-              },
-              {
-                "type": "semantic",
-                "id": "settings",
-                "column": 4
+                "id": "destinations",
+                "column": 1,
+                "columnSpan": 4
               },
               {
                 "type": "semantic",

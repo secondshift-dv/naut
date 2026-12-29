@@ -242,6 +242,14 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         RebuildRails();
     }
 
+    private void StepSpotlight(bool forward)
+    {
+        (forward ? _vm.NextSpotlightCommand : _vm.PreviousSpotlightCommand).Execute(null);
+        if (!_rotation.IsEnabled) return;
+        _rotation.Stop();
+        _rotation.Start();
+    }
+
     protected override void OnActivated(AppRoute route)
     {
         _backdrop.IsSurfaceActive = true;
@@ -465,11 +473,11 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
         track.Children.Add(_progressFill);
         var previous = SpotlightArrowButton(
             UI.T("Home.Previous", "Previous"),
-            () => _vm.PreviousSpotlightCommand.Execute(null),
+            () => StepSpotlight(false),
             mirrored: false);
         var next = SpotlightArrowButton(
             UI.T("Home.Next", "Next"),
-            () => _vm.NextSpotlightCommand.Execute(null),
+            () => StepSpotlight(true),
             mirrored: true);
         _counter.VerticalAlignment = VerticalAlignment.Center;
         _counter.Foreground = theme.Brush("onHeroPrimary");
@@ -952,7 +960,7 @@ public sealed class HomeSurface : Surface, ITopBarCustomizableSurface
 
     private FrameworkElement Marquee(string? name, string? info, Action open) =>
         BuildMarquee(_spotlight.Marquee, name, info, _vm.HasMultipleSpotlightCandidates, open,
-            () => _vm.PreviousSpotlightCommand.Execute(null), () => _vm.NextSpotlightCommand.Execute(null), _spotlight.Visuals);
+            () => StepSpotlight(false), () => StepSpotlight(true), _spotlight.Visuals);
 
     internal static FrameworkElement BuildMarquee(MarqueePlan plan, string? name, string? info,
         bool canNavigate, Action? open = null, Action? previous = null, Action? next = null,

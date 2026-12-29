@@ -170,6 +170,27 @@ public sealed class SettingsReads
         return list;
     }
 
+    public async Task<IReadOnlyList<(string TagId, string Name, int UsageCount)>> GetProfileTagSuggestionsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = await _connectionFactory.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT t.tag_id, t.name, COUNT(p.profile_id)
+            FROM tags t
+            LEFT JOIN profile_tags pt ON pt.tag_id = t.tag_id
+            LEFT JOIN profiles p ON p.profile_id = pt.profile_id AND p.trashed_at_ms IS NULL
+                AND p.visibility = 'PUBLISHED'
+            GROUP BY t.tag_id;
+            """;
+
+        var tags = new List<(string TagId, string Name, int UsageCount)>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            tags.Add((reader.GetString(0), reader.GetString(1), reader.GetInt32(2)));
+        return tags;
+    }
+
     public async Task<TagRecord?> GetTagAsync(
         string tagId,
         CancellationToken cancellationToken = default)

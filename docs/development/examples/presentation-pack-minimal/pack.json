@@ -6,7 +6,7 @@
   "author": "Example",
   "description": "A minimal Presentation Pack containing exactly one gallery layout definition.",
   "license": "CC0-1.0",
-  "minContractVersion": 1,
+  "minContractVersion": 6,
   "assets": [],
   "definitions": [
     {

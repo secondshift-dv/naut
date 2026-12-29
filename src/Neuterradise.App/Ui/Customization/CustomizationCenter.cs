@@ -160,6 +160,7 @@ public sealed partial class CustomizationCenter : IDisposable
 
     private string SubjectLine() =>
         _category == CustomizationCategories.Home ? UI.T("Customize.HomeScope", "Customizing Home")
+        : _category == CustomizationCategories.Insights ? UI.T("Insights.Customize", "Customize Insights")
         : _category == CustomizationCategories.Gallery ? UI.T("Customize.GalleryScope", "Customizing Gallery")
         : _subject is not null ? UI.F("Customize.ForProfile", "Editing {0}", _subject.Detail.DisplayName)
         : _launchRequest is not null ? UI.F("Customize.ForProfile", "Editing {0}", _launchRequest.ProfileDisplayName)
@@ -200,6 +201,17 @@ public sealed partial class CustomizationCenter : IDisposable
                 new("spotlight", "Customize.Home.Spotlight", "Spotlight", [PresentationSlots.HomeSpotlight]),
                 new("backdrop", "Customize.Home.Backdrop", "Backdrop", [PresentationSlots.HomeBackdrop]),
                 new("effects", "Customize.Group.Effects", "Effects", [PresentationSlots.HomeEffect]),
+            ];
+        }
+
+        if (category == CustomizationCategories.Insights)
+        {
+            return [
+                new("layout", "Insights.Layout", "Layout", [PresentationSlots.InsightsLayout]),
+                new("backdrop", "Insights.Backdrop", "Backdrop", [PresentationSlots.InsightsBackdrop]),
+                new("podium", "Insights.Podium", "Podium", [PresentationSlots.InsightsPodium]),
+                new("leaderboard", "Insights.Leaderboard", "Leaderboard", [PresentationSlots.InsightsLeaderboard]),
+                new("charts", "Insights.Charts", "Charts", [PresentationSlots.InsightsCharts]),
             ];
         }
 
@@ -509,7 +521,7 @@ public sealed partial class CustomizationCenter : IDisposable
         }
 
         _inspector.Children.Add(ViewportPicker());
-        if (_category is CustomizationCategories.Home or CustomizationCategories.Profile)
+        if (_category is CustomizationCategories.Home or CustomizationCategories.Insights or CustomizationCategories.Profile)
             _inspector.Children.Add(PackPicker());
 
         _inspector.Children.Add(UI.Guidance(

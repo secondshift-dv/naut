@@ -409,7 +409,7 @@ public sealed class PresentationManagementView
             actions.Children.Add(updateAll);
         }
         var list = UI.V(10);
-        foreach (var pack in _services.Presentation.Packs.Where(pack => !pack.IsStandaloneAsset).OrderBy(pack => pack.Origin))
+        foreach (var pack in _services.Presentation.Packs.Where(pack => !pack.IsStandaloneAsset || !pack.IsUsable).OrderBy(pack => pack.Origin))
         {
             var manifest = pack.Manifest;
             var errors = pack.Diagnostics.Count(diagnostic => diagnostic.IsError);
@@ -477,6 +477,19 @@ public sealed class PresentationManagementView
                         UI.T("Customize.RemoveFailed", "The presentation pack could not be removed.")),
                     ButtonKind.Destructive));
 
+            if (pack.IsStandaloneAsset)
+            {
+                packActions.Children.Clear();
+            }
+            else if (manifest.MinContractVersion != PresentationContract.Version)
+            {
+                details.Children.Add(UI.WrappedText(UI.F("Settings.Presentation.ContractRecovery",
+                    "This pack uses Contract {0}. Install a Contract {1} revision with the same ID to restore your choices.",
+                    manifest.MinContractVersion, PresentationContract.Version), "caption", "warning"));
+                packActions.Children.Insert(0, UI.Button(UI.T("Customize.InstallFile", "Install from file…"),
+                    () => Run(InstallAsync(folder: false), "PresentationManagementView.InstallFileAsync",
+                        UI.T("Customize.InstallFailed", "This pack can't be installed")), ButtonKind.Secondary));
+            }
             if (_officialOffers.TryGetValue(packId, out var offer))
             {
                 var update = UI.Button(UI.F("Customize.Packs.UpdateVersion", "Update to {0}", offer.AvailableVersion),
