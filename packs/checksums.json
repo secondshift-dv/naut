@@ -4,13 +4,17 @@
     {
       "slug": "celestial",
       "packId": "neuterradise.celestial",
-      "version": "4.0.0",
-      "file": "celestial-4.0.0.ntpack",
-      "sha256": "30e129e5d3dd988fb64a127d09ee63d6f7bddc2f31e2b76bd5428a17a9fdcf75",
-      "bytes": 333022,
-      "contentHash": "5e70d03ed795de6371de6508b408ca65dcb6a96db51de478e5706ac8765a332f",
-      "minContractVersion": 4,
+      "version": "6.0.0",
+      "file": "celestial-6.0.0.ntpack",
+      "sha256": "f85ea17bb67bc613ec6cb4574b75f0b6809edac6767daae02e5f9fc99fa7e0ea",
+      "bytes": 333004,
+      "contentHash": "078a9315ba6dddf71c9419fe29263ea28c96a1fc04f6529971a95b39de810d3f",
+      "minContractVersion": 6,
       "predecessors": [
+        {
+          "version": "4.0.0",
+          "contentHash": "5e70d03ed795de6371de6508b408ca65dcb6a96db51de478e5706ac8765a332f"
+        },
         {
           "version": "3.0.0",
           "contentHash": "21c6c8beae0d803b41110e8cf4a5f2ce6c727a040cec4fe9f90d8cb894011c5d"
@@ -24,13 +28,17 @@
     {
       "slug": "overworld-expedition",
       "packId": "naut.overworld-expedition",
-      "version": "4.0.0",
-      "file": "overworld-expedition-4.0.0.ntpack",
-      "sha256": "ca4e056d912a96fdcdf2b3ef7bbc28dd292fdea2ba2c9c6df3bedf88abb8c50c",
-      "bytes": 694626,
-      "contentHash": "9ec292126fc4b4077d074c530a61b3f5b8691206468bc6f898fe3d29c1e202a5",
-      "minContractVersion": 4,
+      "version": "6.0.0",
+      "file": "overworld-expedition-6.0.0.ntpack",
+      "sha256": "b16882a6a45a4111c8caf02d3779c1b715f2df9093e67c0ac0a9dda40a949f2e",
+      "bytes": 694608,
+      "contentHash": "2f5562464118d5bc1fee4ee07c32cb3d37367eb6de095f6c23e036b7691dca14",
+      "minContractVersion": 6,
       "predecessors": [
+        {
+          "version": "4.0.0",
+          "contentHash": "9ec292126fc4b4077d074c530a61b3f5b8691206468bc6f898fe3d29c1e202a5"
+        },
         {
           "version": "3.0.0",
           "contentHash": "223807dafb1259e5266440e5e2e7403125d98795c357dbfc46f8df859f129f4d"
@@ -44,13 +52,17 @@
     {
       "slug": "black-dossier",
       "packId": "naut.black-dossier",
-      "version": "4.0.0",
-      "file": "black-dossier-4.0.0.ntpack",
-      "sha256": "d5a0426723b10b6d12f45e465780e3e7843c67a9ed28c7ca17011073ab7a3c9e",
-      "bytes": 639511,
-      "contentHash": "0b375f9c8f4da721f6df20a332d885386e870e7c25ab64b94c894f35ecfe33cc",
-      "minContractVersion": 4,
+      "version": "6.0.0",
+      "file": "black-dossier-6.0.0.ntpack",
+      "sha256": "460afbff33cd2b44887f2571c46df896eaf5ffeb447775e1ec25e2b8f9b94c6b",
+      "bytes": 639498,
+      "contentHash": "6d8440cb02b506368a32b6e9aee60e190a706d09f6321b542005f5a56cde6b73",
+      "minContractVersion": 6,
       "predecessors": [
+        {
+          "version": "4.0.0",
+          "contentHash": "0b375f9c8f4da721f6df20a332d885386e870e7c25ab64b94c894f35ecfe33cc"
+        },
         {
           "version": "3.0.0",
           "contentHash": "bb08503e78edc9604b315cad3aa25fa0dd4e2ac25a6c109c8375ed5712064313"
@@ -64,13 +76,17 @@
     {
       "slug": "conceal",
       "packId": "conceal",
-      "version": "4.0.0",
-      "file": "conceal-4.0.0.ntpack",
-      "sha256": "008941b0829587c74c218e7e5061db7718cf85d137ddc204832078c3cb463499",
-      "bytes": 146745,
-      "contentHash": "72a20458cbd888d4ea71056c0319892557da2ede007e4affbfc621825d14c438",
-      "minContractVersion": 4,
+      "version": "6.0.0",
+      "file": "conceal-6.0.0.ntpack",
+      "sha256": "baee3570bf25a001e4d6656c67be4f9bf63742a392174e0ef87cc0d3a3c2d6ed",
+      "bytes": 146729,
+      "contentHash": "5ea86edaa5810dfe6bc7c775b0dafe2c659d06d9198de48091c4a76d1832e66f",
+      "minContractVersion": 6,
       "predecessors": [
+        {
+          "version": "4.0.0",
+          "contentHash": "72a20458cbd888d4ea71056c0319892557da2ede007e4affbfc621825d14c438"
+        },
         {
           "version": "3.0.0",
           "contentHash": "f353b1aba31fc3f19c9a347152061932a4c5b8d361503a92d80db12fba0de08f"

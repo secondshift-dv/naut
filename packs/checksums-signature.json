@@ -2,6 +2,6 @@
   "schemaVersion": 1,
   "keyId": "nt-release-p256-2026-02",
   "algorithm": "ECDSA_P256_SHA256",
-  "signedPayloadSha256": "2243b1301d84ccde6db1e031dbd140ed813ed2eb988babc2da43408926aeef44",
-  "signatureBase64": "rXxNzZwDHe9Ral/Z9vegKQ/UjVKJ30cRUf/6LSVI7eacgMy5dsNCmTB8YG7Zgc6g8jgYyedlg/YyqZ195dVQvw=="
+  "signedPayloadSha256": "876fbfbefec0f459a65409ea290027825613938ba1443c2141648813fa7a2d65",
+  "signatureBase64": "xe3cxzy9K52C+e8C+eBn9VdrGq99cmX+AGTmPKJ4At4Uet/o5AKtfOmPQhsXWiU1llmNKZ+pn9yL/yRQHlMv4A=="
 }
