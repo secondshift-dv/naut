@@ -760,7 +760,7 @@ public sealed record ProfileAppearanceOverrides(
         BannerFocusX: ProfileAppearanceRules.DefaultBannerFocus,
         BannerFocusY: ProfileAppearanceRules.DefaultBannerFocus,
         BannerZoom: ProfileAppearanceRules.MinimumBannerZoom,
-        ProfileCardVariantId: "editorial-v2",
+        ProfileCardVariantId: null,
         CoverSourceKind: null,
         MediaLayoutId: "mosaic",
         CoverVideoTimestampMilliseconds: null,

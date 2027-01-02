@@ -222,6 +222,26 @@ public static class PackManifestReader
                 }
             }
 
+            if (minContract == 7)
+            {
+                var presets = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var theme in definitions.Where(d => d.Kind == DefinitionKinds.Theme))
+                {
+                    var keys = theme.Tags.Where(t => t.StartsWith("preset:", StringComparison.Ordinal)).ToArray();
+                    if (keys.Length > 1 || (keys.Length == 1 && !presets.Add(keys[0])))
+                        diagnostics.Add(new(PackDiagnosticCodes.SpecInvalid, source, "Use one unique preset tag per preset theme."));
+                }
+                foreach (var key in definitions.SelectMany(d => d.Tags).Where(t => t.StartsWith("preset:", StringComparison.Ordinal)))
+                {
+                    if (!presets.Contains(key) || key.Length is < 8 or > 55
+                        || key.AsSpan(7).ContainsAnyExcept("abcdefghijklmnopqrstuvwxyz0123456789-"))
+                    {
+                        diagnostics.Add(new(PackDiagnosticCodes.SpecInvalid, source, "A preset tag needs a matching theme and a lowercase slug."));
+                        break;
+                    }
+                }
+            }
+
             var manifest = new PresentationPackManifest(schema, packId, version, name, author, description, license, minContract, assets, definitions);
             return diagnostics.Any(d => d.IsError) ? new(null, diagnostics) : new(manifest, diagnostics);
         }

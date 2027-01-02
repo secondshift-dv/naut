@@ -2,7 +2,7 @@ namespace Neuterradise.App.Design.ProfileCards;
 
 public static class ProfileCardCatalog
 {
-    public const string FallbackVariantId = "editorial-v2";
+    public const string FallbackVariantId = "identity";
 
     private static readonly HashSet<string> BuiltInVariantIds = new(StringComparer.Ordinal)
     {
@@ -21,5 +21,5 @@ public static class ProfileCardCatalog
 
     public static bool IsKnownVariant(string? id) =>
         id is not null && (BuiltInVariantIds.Contains(id) || Normalize(id) != FallbackVariantId
-            || id is "editorial" or "compact" or "minimal" or "landscape");
+            || id is "stats" or "glass" or "hero-card" or "prestige" or "identity-plate");
 }

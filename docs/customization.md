@@ -8,7 +8,7 @@ Naut separates collection data from presentation choices. You can change how Hom
 
 Use the contextual **Customize** action on Home, Gallery, Cards or Profiles to apply layout, frame, backdrop and effect choices to the relevant surface. The built-in Home, Spotlight, Profile, Card, Media and Gallery categories each offer three curated alternatives. Saved legacy selections resolve through compatibility mappings; installed-pack selections remain independent when their definitions are available.
 
-Naut 0.1.2 supports **Presentation Contracts 6 and 7**. Appearance opens on Presets. The built-in defaults are Journey on Home, Pinboard in Gallery and Identity for Profile cards. To balance portrait and landscape cards, select Wall in Gallery Customize. Saved individual choices remain available.
+Naut 0.1.3 supports **Presentation Contracts 6 and 7**. Appearance opens on Presets. A single pack can offer several named Global Presets. Selecting one updates inherited cards and layouts while preserving explicit Profile choices. To keep Editorial on a specific Profile, choose it in Customize. The built-in defaults are Journey on Home, Pinboard in Gallery and Identity for Profile cards. To balance portrait and landscape cards, select Wall in Gallery Customize. Saved individual choices remain available.
 
 Open Insights to customize its layout, backdrop, podium, leaderboard, charts and effect. Compatible palettes in Appearance can set a theme, Insights backdrop and chart together. Update official packs from Settings or [convert a copy of your private pack](development/presentation-packs.md#converting-a-private-pack).
 

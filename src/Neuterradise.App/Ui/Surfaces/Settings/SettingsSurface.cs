@@ -581,14 +581,14 @@ public sealed class SettingsSurface : Surface
         session.Cancel();
         var choices = UI.Wrap(8);
         foreach (var pack in packs)
+        foreach (var (tag, name) in PreviewSession.GlobalPresetChoices(pack))
         {
             var id = pack.PackId;
-            var name = pack.Origin == PackOrigin.BuiltIn ? "Naut" : pack.Manifest.Name;
             var preview = Services.Presentation.BeginPreview(PresentationContext.Global);
-            var selected = preview.TrySelectGlobalPreset(id) && slots.Select(slot => preview.Resolve(slot).Definition).SequenceEqual(baseline);
+            var selected = preview.TrySelectGlobalPreset(id, tag) && slots.Select(slot => preview.Resolve(slot).Definition).SequenceEqual(baseline);
             preview.Cancel();
-            choices.Children.Add(AppearanceControl(UI.Tab(name, selected, () => Services.RunUserAction(ApplyGlobalPresetAsync(id, name),
-                "SettingsSurface.ApplyGlobalPreset", UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."))), "preset." + id));
+            choices.Children.Add(AppearanceControl(UI.Tab(name, selected, () => Services.RunUserAction(ApplyGlobalPresetAsync(id, name, presetTag: tag),
+                "SettingsSurface.ApplyGlobalPreset", UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."))), "preset." + id + (tag is null ? "" : "." + tag[7..])));
         }
         foreach (var theme in Services.Presentation.DefinitionsOf(DefinitionKinds.Theme))
         foreach (var tag in theme.Tags.Where(t => t.StartsWith("palette:", StringComparison.Ordinal)).Distinct())
@@ -607,10 +607,10 @@ public sealed class SettingsSurface : Surface
             UI.T("Settings.Appearance.GlobalPreset.Desc", "Apply coordinated global appearance defaults while preserving individual Profile overrides and media."), choices);
     }
 
-    private async Task ApplyGlobalPresetAsync(string packId, string name, string? palette = null)
+    private async Task ApplyGlobalPresetAsync(string packId, string name, string? palette = null, string? presetTag = null)
     {
         var session = Services.Presentation.BeginPreview(PresentationContext.Global);
-        if (!(palette is null ? session.TrySelectGlobalPreset(packId) : session.TrySelectPalette(packId, palette))) { session.Cancel(); return; }
+        if (!(palette is null ? session.TrySelectGlobalPreset(packId, presetTag) : session.TrySelectPalette(packId, palette))) { session.Cancel(); return; }
         if (!await Services.ConfirmAsync(UI.T("Settings.Appearance.GlobalPreset", "Global Presets"),
             palette is not null ? name : UI.F("Settings.Appearance.GlobalPreset.Confirm", "Apply {0} to global appearance, Home, Gallery and Profile defaults?", name),
             UI.T("Common.Save", "Save")).ConfigureAwait(true))

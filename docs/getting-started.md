@@ -2,7 +2,7 @@
 
 ## 1. Download Naut
 
-Download **Naut v0.1.2** from the official [GitHub Releases](https://github.com/secondshift-dv/naut/releases/tag/v0.1.2) page.
+Download **Naut v0.1.3** from the official [GitHub Releases](https://github.com/secondshift-dv/naut/releases/tag/v0.1.3) page.
 
 The Windows package is portable. Extract the complete ZIP into a new folder before running Naut.
 
@@ -36,4 +36,4 @@ Review explains which item needs attention and lets you remove it while keeping 
 
 You can rename the current Vault and give it an independent icon through **Settings → Vault**. Those preferences belong to the Vault, not the extracted application folder.
 
-For a browser-based preview without touching local files, open the [Naut Interactive Showcase](https://secondshift-dv.github.io/naut/). For update details and compatibility notes, read the [v0.1.2 release notes](releases/v0.1.2.md).
+For a browser-based preview without touching local files, open the [Naut Interactive Showcase](https://secondshift-dv.github.io/naut/). For update details and compatibility notes, read the [v0.1.3 release notes](releases/v0.1.3.md).

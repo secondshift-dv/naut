@@ -474,7 +474,10 @@ public sealed class PresentationRuntime
         {
             PresentationSlots.BannerEffect => DefinitionRef.BuiltIn("builtin.neuterradise.effect." + profile.Overrides.BannerEffect),
             PresentationSlots.ProfileLayout when profile.LayoutPresetId is { } preset => DefinitionRef.BuiltIn($"builtin.neuterradise.profile.{preset}"),
-            PresentationSlots.ProfileCard when profile.Overrides.ProfileCardVariantId is { } variant => CardRefForVariant(variant),
+            // Older writers emitted editorial-v2 even for untouched cards. Explicit card picks
+            // have a Profile binding, which CollectCandidates checks before this legacy bridge.
+            PresentationSlots.ProfileCard when profile.Overrides.ProfileCardVariantId is { } variant
+                && variant != "editorial-v2" => CardRefForVariant(variant),
             PresentationSlots.ProfileMediaLayout => DefinitionRef.BuiltIn($"builtin.neuterradise.media-layout.{MediaLayoutCatalog.Normalize(profile.Overrides.MediaLayoutId)}"),
             PresentationSlots.ProfileFrame when profile.Overrides.CoverFrameId is null or CoverFrameCatalog.NoneFrameId =>
                 DefinitionRef.BuiltIn(profile.Overrides.CoverShape?.ToLowerInvariant() switch
@@ -934,6 +937,22 @@ public sealed class PreviewSession
                     PresentationSlots.ProfileLayout, PresentationSlots.ProfileCard }.All(slot => FirstPackDefinition(pack, slot) is not null)))
         .ToArray();
 
+    public static IReadOnlyList<(string? Tag, string Name)> GlobalPresetChoices(InstalledPack pack)
+    {
+        if (pack.Origin == PackOrigin.BuiltIn) return [(null, "Naut")];
+        var choices = new List<(string? Tag, string Name)>();
+        if (pack.Manifest.MinContractVersion == 7)
+        {
+            foreach (var theme in pack.Manifest.Definitions.Where(d => d.Kind == DefinitionKinds.Theme))
+                foreach (var tag in theme.Tags.Where(IsPresetTag))
+                    choices.Add((tag, theme.Name));
+        }
+        if (choices.Count == 0) choices.Add((null, pack.Manifest.Name));
+        return choices;
+    }
+
+    private static bool IsPresetTag(string tag) => tag.StartsWith("preset:", StringComparison.Ordinal);
+
     public bool TrySelectPalette(string packId, string tag)
     {
         EnsureOpen();
@@ -952,11 +971,14 @@ public sealed class PreviewSession
         return true;
     }
 
-    public bool TrySelectGlobalPreset(string packId)
+    public bool TrySelectGlobalPreset(string packId, string? presetTag = null)
     {
         EnsureOpen();
         if (!CompatibleGlobalPresets().Any(pack => pack.PackId == packId)
             || !_runtime.PackStore.TryGetPack(packId, out var pack) || pack is null) return false;
+        var choices = GlobalPresetChoices(pack);
+        presetTag ??= choices[0].Tag;
+        if (!choices.Any(choice => choice.Tag == presetTag)) return false;
         foreach (var descriptor in PresentationSlots.All.Where(slot => slot.Kind is not null))
         {
             var scope = descriptor.AllowsScope(ScopeKind.Global) ? ScopeKind.Global
@@ -964,7 +986,9 @@ public sealed class PreviewSession
             if (scope is null) continue;
             var definition = pack.Origin == PackOrigin.BuiltIn
                 ? _runtime.Find(descriptor.Default)
-                : FirstPackDefinition(pack, descriptor.Id) ?? _runtime.Find(descriptor.Default);
+                : FirstPackDefinition(pack, descriptor.Id, presetTag)
+                    ?? (presetTag is null ? null : FirstPackDefinition(pack, descriptor.Id, sharedOnly: true))
+                    ?? _runtime.Find(descriptor.Default);
             if (definition is null) continue;
             var scopeId = ScopeIdFor(scope.Value, descriptor.Id);
             // Preserve state-only preferences, such as Recently visibility, when applying a global preset.
@@ -1011,13 +1035,14 @@ public sealed class PreviewSession
     private static bool IsSelectablePack(InstalledPack pack) =>
         pack.Origin == PackOrigin.User && pack.IsUsable && !pack.IsStandaloneAsset;
 
-    private CompiledDefinition? FirstPackDefinition(InstalledPack pack, string slot, string? tag = null)
+    private CompiledDefinition? FirstPackDefinition(InstalledPack pack, string slot, string? tag = null, bool sharedOnly = false)
     {
         var kind = PresentationSlots.Get(slot).Kind;
         foreach (var definition in pack.Manifest.Definitions)
         {
             if (slot == PresentationSlots.InsightsEffect && pack.Manifest.MinContractVersion < 7) return null;
             if (definition.Kind == kind && (tag is null || definition.Tags.Contains(tag))
+                && (!sharedOnly || !definition.Tags.Any(IsPresetTag))
                 && _runtime.Find(new DefinitionRef(pack.PackId, definition.Id)) is { } compiled
                 && compiled.Kind == kind
                 && PresentationRuntime.SupportsSlot(compiled, slot)
@@ -1056,10 +1081,8 @@ public sealed class PreviewSession
                 _ => profile with { Overrides = FrameAppearance(profile.Overrides, CoverFrameCatalog.TryGetFrame(legacy, out var legacyFrame) ? legacyFrame : CoverFrameCatalog.None) },
             };
             var scopeId = ScopeIdFor(scope, slot);
-            // A specific built-in selection must still override an inherited global preset default.
-            Working = Working.Get(ScopeKind.Global, ScopeIds.Global, slot)?.Definition is not null
-                ? Working.Apply(new BindingChange(scope, scopeId, slot, reference, stateJson))
-                : Working.Apply(BindingChange.Reset(scope, scopeId, slot));
+            // Record intent even before a global preset exists, including an explicit "None".
+            Working = Working.Apply(new BindingChange(scope, scopeId, slot, reference, stateJson));
         }
         else
         {

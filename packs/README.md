@@ -1,6 +1,6 @@
 # Official optional presentation packs
 
-Naut 0.1.2 supports Contracts 6 and 7. These 7.0.0 sources require Contract 7. Keep the 6.0.0 archives for Naut 0.1.1. The archive links below are for earlier versions of Naut.
+Naut 0.1.3 supports Contracts 6 and 7. These 7.0.0 sources require Contract 7. Keep the 6.0.0 archives for Naut 0.1.1. The archive links below are for earlier versions of Naut.
 
 The 4.0.0 archives use Contract 4 and the 3.0.0 archives use Contract 3. See [installation and signed updates](../docs/pack-collection.md).
 Use the 2.1.0 archive links below for older Naut versions that support the Contract 1 collection.

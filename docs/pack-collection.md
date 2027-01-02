@@ -5,7 +5,7 @@ Packs can customize themes, fonts, controls, Home, Gallery, Insights, Profile Ca
 Profiles, media layouts, spotlight presentation, frames, backdrops and effects.
 They use the existing Presentation Pack contract and contain data/art only.
 
-Naut 0.1.2 renders Contracts 6 and 7. Use 7.0.0 sources or matching downloads when available. Naut 0.1.1 requires Contract 6. The archive links for older versions are for earlier Naut releases.
+Naut 0.1.3 renders Contracts 6 and 7. Use 7.0.0 sources or matching downloads when available. Naut 0.1.1 requires Contract 6. The archive links for older versions are for earlier Naut releases.
 
 Older archives target specific renderers. The 4.0.0 collection uses Contract 4, the 3.0.0 collection uses Contract 3, and 2.1.0 uses Contract 1.
 
