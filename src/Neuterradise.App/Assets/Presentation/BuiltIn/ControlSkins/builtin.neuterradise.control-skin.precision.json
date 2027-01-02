@@ -3,12 +3,12 @@
   "kind": "control-skin",
   "name": "Precision",
   "spec": {
-    "radius": 3,
+    "radius": 5,
     "borderWidth": 1,
-    "height": 26,
-    "horizontalPadding": 8,
-    "verticalPadding": 3,
-    "scrollbarWidth": 8,
+    "height": 30,
+    "horizontalPadding": 10,
+    "verticalPadding": 4,
+    "scrollbarWidth": 9,
     "fill": "token:surface2",
     "hoverFill": "token:surfaceHover",
     "pressedFill": "token:surfacePressed",
@@ -18,14 +18,20 @@
     "relief": 0,
     "families": {
       "input": {
-        "radius": 3
+        "radius": 5,
+        "fill": "token:surface1",
+        "border": "token:borderDefault",
+        "focus": "token:focus"
       },
       "chip": {
         "passiveHeight": 20,
-        "radius": 12,
+        "radius": 5,
         "height": 24,
         "horizontalPadding": 7,
-        "verticalPadding": 2
+        "verticalPadding": 2,
+        "fill": "token:surface2",
+        "border": "token:borderDefault",
+        "focus": "token:focus"
       },
       "slider": {
         "thumbWidth": 16,
@@ -33,10 +39,25 @@
       },
       "tab": {
         "edge": "all",
-        "radius": 3
+        "radius": 5,
+        "fill": "token:surface2",
+        "border": "token:borderDefault",
+        "focus": "token:focus"
       },
       "scrollbar": {
         "scrollbarWidth": 8
+      },
+      "navigation": {
+        "radius": 5,
+        "fill": "token:surface2",
+        "border": "token:borderDefault",
+        "focus": "token:focus"
+      },
+      "breadcrumb": {
+        "radius": 5,
+        "fill": "token:surface2",
+        "border": "token:borderDefault",
+        "focus": "token:focus"
       }
     }
   },

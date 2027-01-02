@@ -4,12 +4,12 @@
   "name": "Halo",
   "description": "Rounded surfaces with a fine accent line.",
   "spec": {
-    "radius": 14,
+    "radius": 15,
     "borderWidth": 1.5,
-    "horizontalPadding": 8,
-    "verticalPadding": 3,
-    "height": 26,
-    "scrollbarWidth": 8,
+    "horizontalPadding": 10,
+    "verticalPadding": 4,
+    "height": 30,
+    "scrollbarWidth": 9,
     "fill": "token:surface2",
     "hoverFill": "token:surfaceHover",
     "pressedFill": "token:surfacePressed",
@@ -19,14 +19,20 @@
     "relief": 0,
     "families": {
       "input": {
-        "radius": 6
+        "radius": 9,
+        "fill": "token:surface1",
+        "border": "token:borderDefault",
+        "focus": "token:focus"
       },
       "chip": {
         "passiveHeight": 20,
-        "radius": 12,
+        "radius": 15,
         "height": 24,
         "horizontalPadding": 7,
-        "verticalPadding": 2
+        "verticalPadding": 2,
+        "fill": "token:surface2",
+        "border": "token:borderDefault",
+        "focus": "token:focus"
       },
       "slider": {
         "thumbWidth": 16,
@@ -34,10 +40,25 @@
       },
       "tab": {
         "edge": "bottom",
-        "radius": 4
+        "radius": 15,
+        "fill": "token:surface2",
+        "border": "token:borderDefault",
+        "focus": "token:focus"
       },
       "scrollbar": {
         "scrollbarWidth": 8
+      },
+      "navigation": {
+        "radius": 15,
+        "fill": "token:surface2",
+        "border": "token:borderDefault",
+        "focus": "token:focus"
+      },
+      "breadcrumb": {
+        "radius": 8,
+        "fill": "token:surface2",
+        "border": "token:borderDefault",
+        "focus": "token:focus"
       }
     }
   }

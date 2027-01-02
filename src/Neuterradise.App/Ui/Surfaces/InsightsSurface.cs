@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Neuterradise.App.Gallery;
 using Neuterradise.App.Localization;
 using Neuterradise.App.Presentation;
@@ -41,11 +40,12 @@ internal sealed class InsightsSurface : Surface, ITopBarCustomizableSurface
     {
         _reads = new(services.Catalog);
         _root.Children.Add(_background);
+        _root.Children.Add(PresentationEffects.View(PresentationSlots.InsightsEffect, () => _context));
         _scroll = UI.Scroll(_page);
         _root.Children.Add(_scroll);
         _root.SizeChanged += (_, e) =>
         {
-            var compact = e.NewSize.Width < 840;
+            var compact = e.NewSize.Width < (_layout?.Breakpoint ?? 840);
             if (_compact == compact) return;
             _compact = compact;
             if (IsActive && _result != null) Render();
@@ -122,6 +122,7 @@ internal sealed class InsightsSurface : Surface, ITopBarCustomizableSurface
         _podium = ResolvePresentation(PresentationSlots.InsightsPodium, _context).PlanAs<InsightsPodiumPlan>();
         _charts = ResolvePresentation(PresentationSlots.InsightsCharts, _context).PlanAs<InsightsChartsPlan>();
         _background.Plan = ResolvePresentation(PresentationSlots.InsightsBackdrop, _context).PlanAs<BackdropPlan>();
+        _compact = _root.ActualWidth < _layout.Breakpoint;
         _page.MaxWidth = _layout.MaxWidth;
         _page.Margin = new Thickness(_layout.Spacing);
         _page.Spacing = _results.Spacing = _layout.Spacing;
@@ -327,8 +328,8 @@ internal sealed class InsightsSurface : Surface, ITopBarCustomizableSurface
         void Stat(string label, string value)
         {
             var card = UI.V(4, UI.Text(label, "caption", "textSecondary"), Title(value, 23));
-            card.MinWidth = 142;
-            cells.Children.Add(card);
+            card.MinWidth = _layout.StatWidth;
+            cells.Children.Add(_layout.Tiles ? UI.Surface(card, Material.Grounded, 12, 12) : card);
         }
         Stat(L("Profiles"), Number(t.Profiles));
         Stat(Label(Images), Number(t.Images));
@@ -345,7 +346,7 @@ internal sealed class InsightsSurface : Surface, ITopBarCustomizableSurface
         {
             var content = UI.V(8, UI.Text(Label(metric), "caption", "textSecondary"), Portrait(row, 84),
                 UI.Text(row.Name, "body-strong", maxLines: 1), Title(FormatValue(row.Value,metric), 18));
-            content.Width = 160;
+            content.Width = _layout.RecordWidth;
             records.Children.Add(Link(row, metric, content));
         }
         void ShowRecords()
@@ -357,7 +358,7 @@ internal sealed class InsightsSurface : Surface, ITopBarCustomizableSurface
         if (_layout.RecordsFirst) ShowRecords();
         if (t.Images + t.Videos + t.Models > 0)
         {
-            var ring = new InsightsChart([t.Images,t.Videos,t.Models], _charts, true) { Width = 144, Height = 144 };
+            var ring = new InsightsChart([t.Images,t.Videos,t.Models], _charts, true) { Width = _charts.Diameter, Height = _charts.Diameter };
             var legend = UI.V(8, UI.Text(L("Media"), "section-title"),
                 UI.Text($"{Label(Images)}   {Number(t.Images)}"), UI.Text($"{Label(Videos)}   {Number(t.Videos)}"),
                 UI.Text($"{Label(Models)}   {Number(t.Models)}"));
@@ -365,7 +366,7 @@ internal sealed class InsightsSurface : Surface, ITopBarCustomizableSurface
             if (data.Periods.Count > 0)
             {
                 var graph = Trend(data.Periods);
-                _results.Children.Add(_compact ? UI.V(12, graph, distribution)
+                _results.Children.Add(_compact || _layout.Stacked ? UI.V(12, graph, distribution)
                     : UI.Grid("auto","3*,12,2*", graph.At(0,0), distribution.At(0,2)));
             }
             else _results.Children.Add(distribution);
@@ -376,7 +377,7 @@ internal sealed class InsightsSurface : Surface, ITopBarCustomizableSurface
     private FrameworkElement Trend(IReadOnlyList<InsightPeriod> periods)
     {
         var series = periods.OrderBy(p => p.Label, StringComparer.Ordinal).ToArray();
-        var graph = new InsightsChart(series.Select(p => p.Count).ToArray(), _charts, false) { Height = 116 };
+        var graph = new InsightsChart(series.Select(p => p.Count).ToArray(), _charts, false) { Height = _charts.Height };
         var caption = $"{series[0].Label}   —   {series[^1].Label}     ·     {Number(series.Sum(p => p.Count))}";
         return UI.Surface(UI.V(8, UI.Text(L("Growth"), "section-title"), graph, UI.Text(caption, "caption")), Material.Grounded, 16, 16);
     }
@@ -432,17 +433,24 @@ internal sealed class InsightsSurface : Surface, ITopBarCustomizableSurface
                 var badge = Title((i+1).ToString("00"), leader ? 30 : 23);
                 var metal = i == 0 ? _podium.Gold : i == 1 ? _podium.Silver : _podium.Bronze;
                 var ink = UI.Solid(ThemeRuntime.Current.Tokens.Resolve(metal));
-                var tile = UI.V(8, badge, Portrait(row, _podium.PortraitSize * (leader ? 1.17 : 1)),
+                var tile = UI.V(8, badge, Portrait(row, _podium.PortraitSize * (leader ? _podium.LeaderScale : 1)),
                     UI.Text(row.Name,"body-strong",maxLines:1), Title(FormatValue(row.Value,metric), leader ? 23 : 19));
                 foreach (var child in tile.Children.OfType<FrameworkElement>()) child.HorizontalAlignment = HorizontalAlignment.Center;
-                var frame = UI.Surface(tile, Material.Raised, 18, 16);
+                var frame = UI.Surface(tile, Material.Raised, _podium.FrameRadius, 16);
+                if (elevated)
+                    frame.Padding = new Thickness(16, 16, 16, 16 + (2 - i) * 18);
                 frame.BorderBrush = ink;
                 frame.BorderThickness = new Thickness(1,3,1,1);
                 var button = Link(row,metric,frame);
                 button.VerticalAlignment = VerticalAlignment.Bottom;
                 stage.Children.Add(button.At(0, elevated && i < 2 ? 1-i : i));
             }
-            _results.Children.Add(stage);
+            if (_podium.Stage is { } art)
+            {
+                var backdrop = new SkImageView { Source = ImageRef.FromPath(art, 1024), IsHitTestVisible = false };
+                _results.Children.Add(UI.Grid("auto", "*", backdrop, stage));
+            }
+            else _results.Children.Add(stage);
             start = 3;
         }
 
@@ -454,18 +462,28 @@ internal sealed class InsightsSurface : Surface, ITopBarCustomizableSurface
             var value = FormatValue(row.Value,metric);
             if (showShare && data.Totals.Profiles > 0) value += $"   ·   {(double)row.Value/data.Totals.Profiles:P1}";
             if (metric is Untagged or Uncategorized) value = "›";
-            var name = UI.V(5, UI.Text(row.Name,"body-strong",maxLines:1));
+            var label = UI.Grid("auto", "*,auto",
+                UI.Text(row.Name, "body-strong", maxLines: 1).At(0, 0),
+                UI.Text(value, "control").Margin(14, 0, 0, 0).At(0, 1));
+            var details = UI.V(5, label);
             if (_board.Bars && max > 0 && metric is not (Created or Added or Latest or Untagged or Uncategorized))
             {
-                var bar = UI.Grid("3", "*");
-                bar.Background = ThemeRuntime.Current.Brush("surface2");
-                bar.Children.Add(new Border { Background = UI.Solid(ThemeRuntime.Current.Tokens.Resolve(_charts.Accent)),
-                    RenderTransform = new ScaleTransform { ScaleX = Math.Clamp((double)row.Value/max,0,1) } });
-                name.Children.Add(bar);
+                // The value label must not reduce the width used to compare different rows.
+                var fraction = Math.Clamp((double)row.Value / max, 0, 1);
+                var bar = new Grid { Height = _board.BarHeight, HorizontalAlignment = HorizontalAlignment.Stretch };
+                bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(fraction, GridUnitType.Star) });
+                bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - fraction, GridUnitType.Star) });
+                var track = new Border { Background = ThemeRuntime.Current.Brush("textPrimary"), Opacity = .20 };
+                Grid.SetColumnSpan(track, 2);
+                bar.Children.Add(track);
+                if (fraction > 0)
+                    bar.Children.Add(new Border { Background = UI.Solid(ThemeRuntime.Current.Tokens.Resolve(_charts.Accent)) });
+                details.Children.Add(bar);
             }
-            var line = UI.Grid("auto","44,auto,*,auto", UI.Text((i+1).ToString("00"),"caption").At(0,0),
-                people ? Portrait(row,_board.ThumbnailSize).Margin(0,0,14,0).At(0,1) : null,
-                name.Align(vertical: VerticalAlignment.Center).At(0,2), UI.Text(value,"control").Margin(14,0,0,0).At(0,3));
+            var line = UI.Grid("auto", "44,auto,*", UI.Text((i+1).ToString("00"), "caption").At(0,0),
+                people ? Portrait(row, _board.ThumbnailSize).Margin(0,0,14,0).At(0,1) : null,
+                details.Align(vertical: VerticalAlignment.Center).At(0,2));
+            if (_board.Stripes && i % 2 == 1) line.Background = ThemeRuntime.Current.Brush("surface2");
             if (metric == Pairs) list.Children.Add(line.Margin(12,8,12,8));
             else list.Children.Add(Link(row, metric, line));
         }

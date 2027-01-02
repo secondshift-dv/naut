@@ -4,8 +4,12 @@
   "name": "Atelier Layout",
   "version": "1.0.0",
   "spec": {
-    "spacing": 20,
+    "spacing": 18,
     "maxWidth": 1320,
-    "recordsFirst": true
+    "recordsFirst": true,
+    "statWidth": 138,
+    "recordWidth": 176,
+    "breakpoint": 888,
+    "tiles": true
   }
 }

@@ -481,7 +481,7 @@ public sealed class PresentationManagementView
             {
                 packActions.Children.Clear();
             }
-            else if (manifest.MinContractVersion != PresentationContract.Version)
+            else if (!PresentationContract.Supports(manifest.MinContractVersion))
             {
                 details.Children.Add(UI.WrappedText(UI.F("Settings.Presentation.ContractRecovery",
                     "This pack uses Contract {0}. Install a Contract {1} revision with the same ID to restore your choices.",

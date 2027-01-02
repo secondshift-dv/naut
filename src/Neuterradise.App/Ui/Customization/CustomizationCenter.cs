@@ -211,6 +211,7 @@ public sealed partial class CustomizationCenter : IDisposable
                 new("backdrop", "Insights.Backdrop", "Backdrop", [PresentationSlots.InsightsBackdrop]),
                 new("podium", "Insights.Podium", "Podium", [PresentationSlots.InsightsPodium]),
                 new("leaderboard", "Insights.Leaderboard", "Leaderboard", [PresentationSlots.InsightsLeaderboard]),
+                new("effects", "Customize.Group.Effects", "Effects", [PresentationSlots.InsightsEffect]),
                 new("charts", "Insights.Charts", "Charts", [PresentationSlots.InsightsCharts]),
             ];
         }
@@ -243,7 +244,7 @@ public sealed partial class CustomizationCenter : IDisposable
         PresentationSlots.ProfileBanner => UI.T("Customize.Profile.Banner", "Banner"),
         PresentationSlots.ProfileFrame => UI.T("Customize.Profile.Frame", "Frame"),
         PresentationSlots.ProfileBackdrop => UI.T("Customize.Profile.Backdrop", "Backdrop"),
-        PresentationSlots.ProfileEffect or PresentationSlots.GalleryEffect => UI.T("Customize.Group.Effects", "Effects"),
+        PresentationSlots.ProfileEffect or PresentationSlots.GalleryEffect or PresentationSlots.InsightsEffect => UI.T("Customize.Group.Effects", "Effects"),
         PresentationSlots.BackdropEffect => UI.T("Customize.Effect.Target.Backdrop", "Backdrop"),
         PresentationSlots.BannerEffect => UI.T("Customize.Effect.Target.Banner", "Banner"),
         PresentationSlots.CoverEffect => UI.T("Customize.Effect.Target.Cover", "Cover"),

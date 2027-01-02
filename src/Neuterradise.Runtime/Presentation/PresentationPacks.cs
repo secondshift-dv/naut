@@ -324,7 +324,7 @@ public static partial class PackValidator
                 $"Pack schema {manifest.SchemaVersion} is not supported (this build reads {PresentationContract.PackSchemaVersion})."));
         }
 
-        if (manifest.MinContractVersion < PresentationContract.Version)
+        if (manifest.MinContractVersion < PresentationContract.OldestSupported)
         {
             diagnostics.Add(new(PackDiagnosticCodes.ContractRetired, manifest.PackId,
                 $"Contract {manifest.MinContractVersion} is incompatible. Install a Contract {PresentationContract.Version} revision."));

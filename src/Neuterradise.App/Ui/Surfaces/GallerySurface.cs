@@ -36,6 +36,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
     private AutoSuggestBox? _search;
     private readonly ContentControl _header = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch };
     private Disposables _headerBag = new();
+    private (double Min, double Max)? _aspectRange;
     private readonly Dictionary<Guid, CompiledDefinition> _cardByProfile = [];
     private readonly Dictionary<FrameworkElement, IDisposable> _cardObservers = [];
     private GalleryLayoutPlan _layout = null!;
@@ -90,7 +91,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
             nameof(GalleryViewModel.ErrorMessage),
             nameof(GalleryViewModel.ResultCountText),
             nameof(GalleryViewModel.ErrorNotice)));
-        Bag.Add(Observe.Collection(_vm.Cards, () => _cardByProfile.Clear()));
+        Bag.Add(Observe.Collection(_vm.Cards, () => { _cardByProfile.Clear(); _aspectRange = null; }));
         UpdateState();
     }
 
@@ -161,6 +162,7 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         _header.Content = Header();
 
         _cardByProfile.Clear();
+        _aspectRange = null;
         _presentationGeneration = unchecked(_presentationGeneration + 1);
         _factory.Clear();
         ApplyLayout();
@@ -285,9 +287,9 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
         _repeater.Layout = layout;
         _repeater.Width = double.NaN;
         _repeater.HorizontalAlignment = HorizontalAlignment.Stretch;
-        if (_layout.Scene?.CardSizing == "intrinsic" || _layout.HeightPattern is not null)
+        if (_layout.Scene?.CardSizing is "intrinsic" or "adaptive-flow" || _layout.HeightPattern is not null)
             _repeater.Layout = new MasonryLayout(_layout,
-                index => (_layout.Scene?.CardSizing == "intrinsic" || _measurePinboardByCardAspect) && index < _vm.Cards.Count
+                index => (_layout.Scene?.CardSizing is "intrinsic" or "adaptive-flow" || _measurePinboardByCardAspect) && index < _vm.Cards.Count
                     ? CardFor(_vm.Cards[index]).PlanAs<CardPlan>().Aspect
                     : _layout.HeightPattern is { } pattern ? pattern[index % pattern.Count] : 1, VisibleCardActionHeight);
         else if (_layout.Primitive is not (CollectionPrimitives.SingleColumn or CollectionPrimitives.List or CollectionPrimitives.Carousel))
@@ -802,6 +804,21 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
 
     // ---------------------------------------------------------------- cards
 
+    private (double Min, double Max) CardAspectRange()
+    {
+        if (_aspectRange is { } cached) return cached;
+        var min = .63;
+        var max = 16d / 9;
+        foreach (var card in _vm.Cards)
+        {
+            var aspect = CardFor(card).PlanAs<CardPlan>().Aspect;
+            min = Math.Min(min, aspect);
+            max = Math.Max(max, aspect);
+        }
+        _aspectRange = (min, max);
+        return (min, max);
+    }
+
     private CompiledDefinition CardFor(GalleryCardViewModel card)
     {
         if (_cardByProfile.TryGetValue(card.ProfileId, out var cached))
@@ -1190,8 +1207,9 @@ public sealed class GallerySurface : Surface, ITopBarCustomizableSurface
                 slot.Width = slotWidth;
                 slot.HorizontalAlignment = HorizontalAlignment.Left;
             }
+            var range = scene.CardSizing == "equal-area" ? CardAspectRange() : (aspect, aspect);
             var (cardWidth, cardHeight) = scene.FitCard(slotWidth * (1 - 2 * scene.ItemInset),
-                slotHeight * (1 - 2 * scene.ItemInset), aspect);
+                slotHeight * (1 - 2 * scene.ItemInset), aspect, range.Item1, range.Item2);
             visual.Width = cardWidth;
             visual.Height = cardHeight;
             if (scene.CardSizing == "crop")

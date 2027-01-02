@@ -18,6 +18,22 @@
     "mono": {
       "family": "notosansmono",
       "asset": "font-notosansmono"
+    },
+    "styles": {
+      "card-title": {
+        "size": 16,
+        "weight": 600,
+        "lineHeight": 21
+      },
+      "caption": {
+        "size": 12,
+        "lineHeight": 16
+      },
+      "section-title": {
+        "size": 19,
+        "weight": 600,
+        "lineHeight": 25
+      }
     }
   },
   "description": "A clear, compact sans serif."

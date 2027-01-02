@@ -504,7 +504,7 @@ public sealed class BackdropView : Grid
     {
         var variant = _plan?.For(_tier);
         var animated = variant is { Static: false } && variant.Layers.Any(layer =>
-            layer.Kind is "particles" or "fog" or "light-sweep" || layer.Amplitude > 0);
+            layer.Kind is "particles" or "fog" or "light-sweep" or "searchlight" or "directional-glow" or "foil" || layer.Amplitude > 0);
         var allowed = _active && IsLoaded && animated && _tier != VisualTier.Fallback
             && ResourceGovernor.Shared.Tier != PresentationTier.Suspended;
         if (allowed && !_clockRunning)
@@ -686,7 +686,7 @@ internal sealed class BackdropCanvas : SKCanvasElement
 
         foreach (var particleLayer in _layers.Where(l => l.Kind == "particles" && !_particles.ContainsKey(l)))
         {
-            var random = new Random(4242);
+            var random = new Random(particleLayer.Motion?.Seed ?? 4242);
             _particles[particleLayer] = [.. Enumerable.Range(0, particleLayer.Count).Select(_ => new Particle(
                 (float)random.NextDouble(), (float)random.NextDouble(),
                 (float)(particleLayer.SizeMin + (random.NextDouble() * (particleLayer.SizeMax - particleLayer.SizeMin))),
@@ -828,8 +828,77 @@ internal sealed class BackdropCanvas : SKCanvasElement
             var depthX = (float)((px - 0.5) * layer.Depth * 60 * parallax);
             var depthY = (float)((py - 0.5) * layer.Depth * 40 * parallax);
 
+            using var restore = layer.Motion is null ? null : new SKAutoCanvasRestore(canvas);
+            if (layer.Motion is { Mask: not "none" } mask)
+            {
+                var bounds = SKRect.Create((float)(w * (layer.CenterX - layer.Radius)),
+                    (float)(h * (layer.CenterY - layer.Radius)), (float)(2 * layer.Radius * w), (float)(2 * layer.Radius * h));
+                if (mask.Mask == "circle")
+                {
+                    using var oval = new SKPath();
+                    oval.AddOval(bounds);
+                    canvas.ClipPath(oval, SKClipOperation.Intersect, true);
+                }
+                else canvas.ClipRect(bounds);
+            }
+
             switch (layer.Kind)
             {
+                case "searchlight":
+                case "directional-glow":
+                case "foil":
+                {
+                    var motion = layer.Motion!;
+                    var offset = motion.Offset(t, layer.Period, layer.Speed);
+                    var tint = colors.Color ?? SKColors.White;
+                    var alpha = (byte)Math.Clamp(tint.Alpha * layer.Opacity * (1 - layer.Amplitude * (1 - offset)), 0, 255);
+                    var core = tint.WithAlpha(alpha);
+                    var clear = tint.WithAlpha(0);
+                    // Project the entire source plane, including the pivot, like Gallery viewport artwork.
+                    canvas.Scale(w, h);
+                    canvas.Translate((float)layer.CenterX, (float)layer.CenterY);
+                    canvas.RotateDegrees((float)(layer.Angle + (layer.Kind == "foil" ? 0 : motion.Swing * offset)));
+                    var length = (float)layer.Radius;
+                    var half = (float)layer.Width / 2;
+                    if (layer.Kind == "foil")
+                    {
+                        var x = (float)(offset * length);
+                        using var stripe = SKShader.CreateLinearGradient(new SKPoint(x-half,0), new SKPoint(x+half,0),
+                            [clear, core, (colors.Color2 ?? tint).WithAlpha(alpha), clear], null, SKShaderTileMode.Clamp);
+                        paint.Shader = stripe;
+                        canvas.DrawRect(x-half, -2, 2*half, 4, paint);
+                    }
+                    else
+                    {
+                        using var cone = new SKPath();
+                        cone.MoveTo(0, 0);
+                        cone.LineTo(-length, -half);
+                        cone.LineTo(-length, half);
+                        cone.Close();
+                        var spread = (float)(Math.Atan2(half, length) * 180 / Math.PI);
+                        using var edges = SKShader.CreateSweepGradient(SKPoint.Empty,
+                            [clear, core, core, clear], [0f, (float)motion.Feather*.49f, 1-(float)motion.Feather*.49f, 1f],
+                            SKShaderTileMode.Clamp, 180-spread, 180+spread);
+                        using var fade = SKShader.CreateLinearGradient(SKPoint.Empty, new SKPoint(-length,0),
+                            [SKColors.White, SKColors.White.WithAlpha((byte)(255*(1-motion.Falloff)))], null, SKShaderTileMode.Clamp);
+                        using var beam = SKShader.CreateCompose(edges, fade, SKBlendMode.DstIn);
+                        canvas.RotateDegrees(180);
+                        paint.Shader = beam;
+                        canvas.DrawPath(cone, paint);
+                        if (layer.Kind == "searchlight" && _owner.Tier == VisualTier.Full)
+                        {
+                            using var pool = SKShader.CreateRadialGradient(new SKPoint(-length,0), half, [core,clear], null, SKShaderTileMode.Clamp);
+                            paint.Shader = pool;
+                            canvas.DrawCircle(-length,0,half,paint);
+                            using var source = SKShader.CreateRadialGradient(SKPoint.Empty,half*.18f,[core,clear],null,SKShaderTileMode.Clamp);
+                            paint.Shader = source;
+                            canvas.DrawCircle(0,0,half*.18f,paint);
+                        }
+                    }
+                    ClearPaintResources(paint);
+                    break;
+                }
+
                 case "gradient":
                 {
                     if (colors.Stops is not { Length: > 0 } stops)

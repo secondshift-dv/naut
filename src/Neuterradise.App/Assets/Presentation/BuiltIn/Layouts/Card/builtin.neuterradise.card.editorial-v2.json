@@ -19,7 +19,7 @@
         },
         {
           "type": "stack",
-          "spacing": 3,
+          "spacing": 5,
           "children": [
             {
               "type": "text",

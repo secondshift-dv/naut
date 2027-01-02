@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packId": "naut.black-dossier",
-  "version": "6.0.0",
+  "version": "7.0.0",
   "name": "Black Dossier",
   "author": "secondshift-dv",
   "description": "Briefing and evidence in a cold architectural setting.",
   "license": "CC-BY-4.0 (original definitions/artwork); SIL-OFL-1.1 (fonts)",
-  "minContractVersion": 6,
+  "minContractVersion": 7,
   "assets": [
     {
       "id": "backdrop-atrium",
@@ -181,7 +181,10 @@
           "ambientSecondary": "#FFD5D8DE"
         },
         "artwork": "theme-obsidian"
-      }
+      },
+      "tags": [
+        "palette:theme"
+      ]
     },
     {
       "id": "naut.black-dossier.typography",
@@ -754,7 +757,10 @@
             ]
           }
         }
-      }
+      },
+      "tags": [
+        "palette:theme"
+      ]
     },
     {
       "id": "naut.black-dossier.frame",
@@ -787,7 +793,8 @@
           "effect.home",
           "effect.profile",
           "effect.card",
-          "effect.profile.banner"
+          "effect.profile.banner",
+          "effect.insights"
         ],
         "interactionOnly": false,
         "variants": {
@@ -1110,6 +1117,205 @@
           "rowSpacing": 8,
           "columnSpacing": 8
         }
+      }
+    },
+    {
+      "id": "naut.black-dossier.insights-layout",
+      "kind": "insights-layout",
+      "name": "Evidence Overview",
+      "spec": {
+        "spacing": 16,
+        "maxWidth": 1280,
+        "recordsFirst": false,
+        "statWidth": 132,
+        "recordWidth": 164,
+        "tiles": true,
+        "stacked": false,
+        "breakpoint": 900
+      }
+    },
+    {
+      "id": "naut.black-dossier.insights-podium",
+      "kind": "insights-podium",
+      "name": "Evidence Honors",
+      "spec": {
+        "style": "row",
+        "portraitSize": 96,
+        "frameRadius": 4,
+        "leaderScale": 1,
+        "gold": "#FFF1C671",
+        "silver": "#FFC1D5E4",
+        "bronze": "#FFCA9067",
+        "stage": "backdrop-archive"
+      }
+    },
+    {
+      "id": "naut.black-dossier.insights-ranking",
+      "kind": "insights-leaderboard",
+      "name": "Evidence Ranking",
+      "spec": {
+        "thumbnailSize": 48,
+        "bars": true,
+        "stripes": true,
+        "barHeight": 3
+      }
+    },
+    {
+      "id": "naut.black-dossier.insights-chart",
+      "kind": "insights-charts",
+      "name": "Evidence Trends",
+      "spec": {
+        "accent": "#FFD65059",
+        "secondary": "#FF91B9CD",
+        "tertiary": "#FFD4B88D",
+        "chartStyle": "horizontal",
+        "chartHeight": 154,
+        "diameter": 156,
+        "ringWidth": 12,
+        "fill": false
+      },
+      "tags": [
+        "palette:theme"
+      ]
+    },
+    {
+      "id": "naut.black-dossier.gallery-balanced",
+      "kind": "gallery-layout",
+      "name": "Evidence Flow",
+      "description": "Keep the reading order and balance the area of portraits and wide cards.",
+      "spec": {
+        "primitive": "VirtualizedGrid",
+        "itemMinWidth": 240,
+        "itemMaxWidth": 380,
+        "itemAspect": 1.25,
+        "spacing": 14,
+        "maxColumns": 8,
+        "scene": {
+          "background": {
+            "variants": {
+              "full": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "backdrop-archive",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FF08090B",
+                    "opacity": 0.62
+                  }
+                ]
+              },
+              "reduced": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "backdrop-archive",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FF08090B",
+                    "opacity": 0.62
+                  }
+                ]
+              },
+              "fallback": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "backdrop-archive",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FF08090B",
+                    "opacity": 0.62
+                  }
+                ]
+              }
+            }
+          },
+          "itemOverlay": "gallery-architecture",
+          "itemInset": 0.1,
+          "cardSizing": "adaptive-flow",
+          "cardRotation": 0,
+          "cardSkew": -2,
+          "overlayPlacement": "behind"
+        }
+      }
+    },
+    {
+      "id": "naut.black-dossier.effect-finish",
+      "name": "Silver Foil",
+      "kind": "effect",
+      "spec": {
+        "channel": "lighting",
+        "targets": [
+          "effect.card",
+          "effect.insights",
+          "effect.gallery"
+        ],
+        "variants": {
+          "full": {
+            "layers": [
+              {
+                "kind": "foil",
+                "centerX": 0.5,
+                "centerY": 0.5,
+                "radius": 0.82,
+                "width": 0.19,
+                "angle": 22,
+                "opacity": 0.12,
+                "color": "#FFAB4852",
+                "period": 12,
+                "motion": {
+                  "swing": 28,
+                  "feather": 0.9,
+                  "phase": 0.125
+                }
+              }
+            ]
+          },
+          "reduced": {
+            "layers": [
+              {
+                "kind": "foil",
+                "centerX": 0.5,
+                "centerY": 0.5,
+                "radius": 0.82,
+                "width": 0.19,
+                "angle": 22,
+                "opacity": 0.07,
+                "color": "#FFAB4852",
+                "period": 22,
+                "motion": {
+                  "swing": 28,
+                  "feather": 0.9,
+                  "phase": 0.125
+                }
+              }
+            ]
+          },
+          "fallback": {
+            "static": true,
+            "layers": [
+              {
+                "kind": "radial-glow",
+                "color": "#FFAB4852",
+                "radius": 0.45,
+                "opacity": 0.06
+              }
+            ]
+          }
+        }
+      },
+      "performance": {
+        "tier": "light",
+        "maxAnimatedLayers": 1,
+        "offscreenPolicy": "pause",
+        "continuousAnimation": true
       }
     }
   ]

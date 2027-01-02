@@ -37,21 +37,35 @@ public sealed class MasonryLayout(GalleryLayoutPlan plan,
             var (capacity, itemWidth) = plan.GridGeometry(width, context.ItemCount);
             var columns = Math.Min(capacity, Math.Max(1, context.ItemCount));
             var inset = Math.Max(0, (width - (columns * itemWidth + (columns - 1) * spacing)) / 2);
+            if (plan.Scene?.CardSizing == "adaptive-flow") columns = plan.MaxColumns;
             var heights = new double[columns];
             state.Width = width;
             state.Bounds = new Rect[context.ItemCount];
             state.Columns = Enumerable.Range(0, columns).Select(_ => new List<int>()).ToArray();
-            for (var index = 0; index < context.ItemCount; index++)
+            if (plan.Scene is { CardSizing: "adaptive-flow" } scene)
             {
-                var column = 0;
-                for (var candidate = 1; candidate < heights.Length; candidate++)
-                    if (heights[candidate] < heights[column]) column = candidate;
-                var height = itemWidth / Math.Max(0.3, aspectAt(index)) + footerHeight;
-                state.Bounds[index] = new Rect(inset + column * (itemWidth + spacing), heights[column], itemWidth, height);
-                state.Columns[column].Add(index);
-                heights[column] += height + spacing;
+                var extent = scene.ArrangeFlow(width, plan.ItemMaxWidth, columns, spacing, footerHeight,
+                    context.ItemCount, aspectAt, (index, column, x, y, w, h) =>
+                    {
+                        state.Bounds[index] = new Rect(x, y, w, h);
+                        state.Columns[column].Add(index);
+                    });
+                state.Extent = new Size(width, extent);
             }
-            state.Extent = new Size(width, context.ItemCount == 0 ? 0 : heights.Max() - spacing);
+            else
+            {
+                for (var index = 0; index < context.ItemCount; index++)
+                {
+                    var column = 0;
+                    for (var candidate = 1; candidate < heights.Length; candidate++)
+                        if (heights[candidate] < heights[column]) column = candidate;
+                    var height = itemWidth / Math.Max(0.3, aspectAt(index)) + footerHeight;
+                    state.Bounds[index] = new Rect(inset + column * (itemWidth + spacing), heights[column], itemWidth, height);
+                    state.Columns[column].Add(index);
+                    heights[column] += height + spacing;
+                }
+                state.Extent = new Size(width, context.ItemCount == 0 ? 0 : heights.Max() - spacing);
+            }
         }
 
         state.Realized.Clear();

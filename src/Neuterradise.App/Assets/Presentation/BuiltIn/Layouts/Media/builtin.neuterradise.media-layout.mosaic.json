@@ -4,7 +4,7 @@
   "name": "Mosaic",
   "spec": {
     "layoutId": "mosaic",
-    "cardWidth": 140,
+    "cardWidth": 164,
     "aspect": 1.0,
     "mediaWidthFraction": 1,
     "fit": "fill",

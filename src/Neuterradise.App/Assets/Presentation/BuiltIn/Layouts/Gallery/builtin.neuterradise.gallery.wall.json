@@ -6,10 +6,14 @@
     "primitive": "VirtualizedAdaptiveWall",
     "toolbar": "catalog",
     "itemMinWidth": 200,
-    "itemMaxWidth": 360,
+    "itemMaxWidth": 380,
     "rowHeight": 270,
-    "spacing": 12,
-    "maxColumns": 5
+    "spacing": 14,
+    "maxColumns": 5,
+    "scene": {
+      "cardSizing": "adaptive-flow",
+      "itemInset": 0.012
+    }
   },
-  "description": "An even grid of Profile cards."
+  "description": "Balanced portrait and landscape cards in centered rows."
 }

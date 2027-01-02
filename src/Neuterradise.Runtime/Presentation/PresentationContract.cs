@@ -9,7 +9,9 @@ namespace Neuterradise.App.Presentation;
 public static class PresentationContract
 {
     /// <summary>The contract version this renderer implements.</summary>
-    public const int Version = 6;
+    public const int Version = 7;
+    public const int OldestSupported = 6;
+    public static bool Supports(int version) => version is >= OldestSupported and <= Version;
 
     /// <summary>The Presentation Pack manifest schema this build reads.</summary>
     public const int PackSchemaVersion = 1;
@@ -184,6 +186,7 @@ public static class PresentationSlots
     public const string ProfileFrame = "profile.frame";
     public const string AppEffect = "effect.app";
     public const string HomeEffect = "effect.home";
+    public const string InsightsEffect = "effect.insights";
     public const string GalleryEffect = "effect.gallery";
     public const string SettingsEffect = "effect.settings";
     public const string ImportEffect = "effect.import";
@@ -266,6 +269,7 @@ public static class PresentationSlots
         EffectSlot(AppEffect, "App", CustomizationCategories.Appearance, GlobalOnly, null),
         EffectSlot(ControlsEffect, "Controls", CustomizationCategories.Appearance, GlobalOnly, null),
         EffectSlot(HomeEffect, "Effects", CustomizationCategories.Home, SurfaceOnly, "home"),
+        EffectSlot(InsightsEffect, "Effects", CustomizationCategories.Insights, SurfaceOnly, "insights"),
         EffectSlot(GalleryEffect, "Effects", CustomizationCategories.Gallery, SurfaceOnly, "gallery"),
         EffectSlot(SettingsEffect, "Settings Effects", CustomizationCategories.Appearance, SurfaceOnly, "settings"),
         EffectSlot(ImportEffect, "Import Effects", CustomizationCategories.Appearance, SurfaceOnly, "import"),
@@ -314,6 +318,7 @@ public static class PresentationEffectTargets
     public static IReadOnlySet<string> BuiltInUserFacing { get; } = new HashSet<string>(StringComparer.Ordinal)
     {
         PresentationSlots.HomeEffect,
+        PresentationSlots.InsightsEffect,
         PresentationSlots.GalleryEffect,
         PresentationSlots.ProfileEffect,
         PresentationSlots.CardEffect,

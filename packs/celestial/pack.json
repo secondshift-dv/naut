@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packId": "neuterradise.celestial",
-  "version": "6.0.0",
+  "version": "7.0.0",
   "name": "Nightfall Murim",
   "author": "secondshift-dv",
   "description": "A nocturnal mountain sect told in sequential panels.",
   "license": "CC-BY-4.0",
-  "minContractVersion": 6,
+  "minContractVersion": 7,
   "assets": [
     {
       "id": "citadel",
@@ -175,7 +175,10 @@
           "ambientSecondary": "#FFAA9DC7"
         },
         "artwork": "theme-violet"
-      }
+      },
+      "tags": [
+        "palette:theme-violet"
+      ]
     },
     {
       "id": "neuterradise.celestial.theme-azure",
@@ -270,7 +273,10 @@
           "ambientSecondary": "#FFC1D2E4"
         },
         "artwork": "theme-azure"
-      }
+      },
+      "tags": [
+        "palette:theme-azure"
+      ]
     },
     {
       "id": "neuterradise.celestial.home-observatory",
@@ -708,7 +714,10 @@
             ]
           }
         }
-      }
+      },
+      "tags": [
+        "palette:theme-violet"
+      ]
     },
     {
       "id": "neuterradise.celestial.effect-stardust",
@@ -721,7 +730,8 @@
           "effect.home",
           "effect.profile",
           "effect.card",
-          "effect.profile.banner"
+          "effect.profile.banner",
+          "effect.insights"
         ],
         "channel": "lighting",
         "interactionOnly": false,
@@ -1087,7 +1097,10 @@
             ]
           }
         }
-      }
+      },
+      "tags": [
+        "palette:theme-azure"
+      ]
     },
     {
       "id": "neuterradise.celestial.frame-jade-lacquer",
@@ -1193,6 +1206,223 @@
         "mono": {
           "family": "Consolas"
         }
+      }
+    },
+    {
+      "id": "neuterradise.celestial.insights-layout",
+      "kind": "insights-layout",
+      "name": "Moon Court Overview",
+      "spec": {
+        "spacing": 22,
+        "maxWidth": 1460,
+        "recordsFirst": true,
+        "statWidth": 148,
+        "recordWidth": 180,
+        "tiles": true,
+        "stacked": false,
+        "breakpoint": 900
+      }
+    },
+    {
+      "id": "neuterradise.celestial.insights-podium",
+      "kind": "insights-podium",
+      "name": "Moon Court Honors",
+      "spec": {
+        "style": "podium",
+        "portraitSize": 126,
+        "frameRadius": 22,
+        "leaderScale": 1.2,
+        "gold": "#FFF1C671",
+        "silver": "#FFC1D5E4",
+        "bronze": "#FFCA9067",
+        "stage": "citadel"
+      }
+    },
+    {
+      "id": "neuterradise.celestial.insights-ranking",
+      "kind": "insights-leaderboard",
+      "name": "Moon Court Ranking",
+      "spec": {
+        "thumbnailSize": 56,
+        "bars": true,
+        "stripes": false,
+        "barHeight": 3
+      }
+    },
+    {
+      "id": "neuterradise.celestial.insights-chart",
+      "kind": "insights-charts",
+      "name": "Moon Court Trends",
+      "spec": {
+        "accent": "#FFE0BB79",
+        "secondary": "#FF9FD6D0",
+        "tertiary": "#FFB79CE9",
+        "chartStyle": "area",
+        "chartHeight": 154,
+        "diameter": 156,
+        "ringWidth": 18,
+        "fill": true
+      },
+      "tags": [
+        "palette:theme-violet"
+      ]
+    },
+    {
+      "id": "neuterradise.celestial.insights-chart-jade",
+      "kind": "insights-charts",
+      "name": "Jade Trends",
+      "spec": {
+        "accent": "#FF85D7C3",
+        "secondary": "#FFFFCE87",
+        "tertiary": "#FFABC4F8",
+        "chartStyle": "area",
+        "chartHeight": 154,
+        "diameter": 156,
+        "ringWidth": 18,
+        "fill": true
+      },
+      "tags": [
+        "palette:theme-azure"
+      ]
+    },
+    {
+      "id": "neuterradise.celestial.gallery-balanced",
+      "kind": "gallery-layout",
+      "name": "Moon Court Flow",
+      "description": "Keep the reading order and balance the area of portraits and wide cards.",
+      "spec": {
+        "primitive": "VirtualizedGrid",
+        "itemMinWidth": 220,
+        "itemMaxWidth": 380,
+        "itemAspect": 1.25,
+        "spacing": 14,
+        "maxColumns": 8,
+        "scene": {
+          "background": {
+            "variants": {
+              "full": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "citadel",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FF151024",
+                    "opacity": 0.62
+                  }
+                ]
+              },
+              "reduced": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "citadel",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FF151024",
+                    "opacity": 0.62
+                  }
+                ]
+              },
+              "fallback": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "citadel",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FF151024",
+                    "opacity": 0.62
+                  }
+                ]
+              }
+            }
+          },
+          "itemOverlay": "gallery-architecture",
+          "itemInset": 0.1,
+          "cardSizing": "adaptive-flow",
+          "cardRotation": 0,
+          "cardSkew": 0,
+          "overlayPlacement": "behind"
+        }
+      }
+    },
+    {
+      "id": "neuterradise.celestial.effect-finish",
+      "name": "Lunar Rays",
+      "kind": "effect",
+      "spec": {
+        "channel": "lighting",
+        "targets": [
+          "effect.card",
+          "effect.insights",
+          "effect.gallery"
+        ],
+        "variants": {
+          "full": {
+            "layers": [
+              {
+                "kind": "directional-glow",
+                "centerX": 0.5,
+                "centerY": 0.08,
+                "radius": 0.82,
+                "width": 0.38,
+                "angle": 90,
+                "opacity": 0.12,
+                "color": "#FFA997EB",
+                "period": 12,
+                "motion": {
+                  "swing": 28,
+                  "feather": 0.9,
+                  "phase": 0.125
+                }
+              }
+            ]
+          },
+          "reduced": {
+            "layers": [
+              {
+                "kind": "directional-glow",
+                "centerX": 0.5,
+                "centerY": 0.08,
+                "radius": 0.82,
+                "width": 0.38,
+                "angle": 90,
+                "opacity": 0.07,
+                "color": "#FFA997EB",
+                "period": 22,
+                "motion": {
+                  "swing": 28,
+                  "feather": 0.9,
+                  "phase": 0.125
+                }
+              }
+            ]
+          },
+          "fallback": {
+            "static": true,
+            "layers": [
+              {
+                "kind": "radial-glow",
+                "color": "#FFA997EB",
+                "radius": 0.45,
+                "opacity": 0.06
+              }
+            ]
+          }
+        }
+      },
+      "performance": {
+        "tier": "light",
+        "maxAnimatedLayers": 1,
+        "offscreenPolicy": "pause",
+        "continuousAnimation": true
       }
     }
   ]

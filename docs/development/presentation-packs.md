@@ -2,13 +2,69 @@
 
 Presentation customization has one transport and validation authority: a **Presentation Pack** with a `pack.json` manifest. Do not add a second standalone-theme/layout/frame loader. A pack may contain **one definition only**, so a single custom component stays lightweight while using the same validation, persistence, replacement, export, and removal path as larger packs.
 
-Presentation Contract 6 keeps manifest and binding schemas at version 1. Only Contract 6 definitions render. Older manifests remain readable for diagnostics and recovery. **Settings -> Appearance** is the single global selector for Theme, Font and Control Style, including compatible installed-pack definitions. **Settings -> Presentation** is the component library: it lists built-in and installed Fonts, Frames, Backdrops and Effects for preview and direct-file management, not for selection or application. Its guidance directs users to Appearance for global choices and to the relevant Home/Gallery/Insights/Profile Customize panel for scoped components. Presentation opens on Packs / Advanced for pack installation, export, removal and diagnostics. The Fonts, Frames and Backdrops tabs retain direct imports. Individually imported files are internally stored through the same pack authority, but carry a local intake marker that is not exported. Their Settings library cards show a direct Delete action, which uses the existing atomic pack removal and resets any bindings that use the file. Files installed as `.ntpack`, ZIP or pack folders stay contract-managed in Packs / Advanced and never receive an individual Delete action; built-in components are read-only. Older installations without the intake marker remain conservatively pack-managed because their import source cannot be proven. Library cards show previews and Default/Built-in/User provenance with an individual-file/pack-managed indicator, not selection controls or raw pack metadata. Icon semantics, commands, selection, focus, queries, media readiness, accessibility, and ResourceGovernor admission remain engine-owned.
+Naut 0.1.2 reads Contracts 6 and 7 with manifest and binding schema 1. Use Contract 7 for new capabilities. Contract 6 definitions keep their existing semantics. Older manifests remain readable for diagnostics and recovery. **Settings -> Appearance** is the single global selector for Theme, Font and Control Style, including compatible installed-pack definitions. **Settings -> Presentation** is the component library: it lists built-in and installed Fonts, Frames, Backdrops and Effects for preview and direct-file management, not for selection or application. Its guidance directs users to Appearance for global choices and to the relevant Home/Gallery/Insights/Profile Customize panel for scoped components. Presentation opens on Packs / Advanced for pack installation, export, removal and diagnostics. The Fonts, Frames and Backdrops tabs retain direct imports. Individually imported files are internally stored through the same pack authority, but carry a local intake marker that is not exported. Their Settings library cards show a direct Delete action, which uses the existing atomic pack removal and resets any bindings that use the file. Files installed as `.ntpack`, ZIP or pack folders stay contract-managed in Packs / Advanced and never receive an individual Delete action; built-in components are read-only. Older installations without the intake marker remain conservatively pack-managed because their import source cannot be proven. Library cards show previews and Default/Built-in/User provenance with an individual-file/pack-managed indicator, not selection controls or raw pack metadata. Icon semantics, commands, selection, focus, queries, media readiness, accessibility, and ResourceGovernor admission remain engine-owned.
 
-The built-in customization UX exposes Home Effect, Gallery Effect, Profile Effect and independent Card Effect decisions. Settings has no Effect picker. Primary built-in choices are None, Fireflies, Rain, Snow, Bubbles, Light Sweep and Wave, plus compatible definitions installed by the user. Former built-in Effect definitions are removed; historical selection IDs normalize to one of the curated Effects or None. User-installed pack Effects retain the shared engine primitives. Profile Effect and Card Effect are independently Profile-scoped; Home Effect and Gallery Effect are independently surface-scoped. No target inherits another target's effect. Customize Profile → Banner offers None, Film, Glitter, Shimmer, and compatible installed effects, with per-Profile intensity defaulting to 20%. These choices persist with Profile appearance and render through `effect.profile.banner`, including Home Spotlight. Grain uses a bounded reusable texture; glitter and shimmer use the existing particle and light-sweep primitives. The detailed engine slots remain intact for Presentation Pack compatibility. **Save changes** commits the existing preview transaction; Cancel asks before discarding staged changes.
+The built-in customization UX exposes Home Effect, Gallery Effect, Insights Effect, Profile Effect and independent Card Effect decisions. Settings has no Effect picker. Primary built-in choices are None, Fireflies, Rain, Snow, Bubbles, Light Sweep and Wave, plus compatible definitions installed by the user. Former built-in Effect definitions are removed; historical selection IDs normalize to one of the curated Effects or None. User-installed pack Effects retain the shared engine primitives. Profile Effect and Card Effect are independently Profile-scoped; Home Effect and Gallery Effect are independently surface-scoped. No target inherits another target's effect. Customize Profile → Banner offers None, Film, Glitter, Shimmer, and compatible installed effects, with per-Profile intensity defaulting to 20%. These choices persist with Profile appearance and render through `effect.profile.banner`, including Home Spotlight. Grain uses a bounded reusable texture; glitter and shimmer use the existing particle and light-sweep primitives. The detailed engine slots remain intact for Presentation Pack compatibility. **Save changes** commits the existing preview transaction; Cancel asks before discarding staged changes.
+
+## Contract 7 authoring
+
+Use `minContractVersion: 7` for these additions. A client supporting only Contract 6 cannot install them. Keep existing pack and definition IDs when revising a pack. Contract 6 archives do not need conversion.
+
+### Balanced Gallery example
+
+Save this complete manifest as `pack.json` in a new pack folder and install from Settings. Select the layout in Gallery Customize. The Profile still owns its normal and hover compositions.
+
+```json
+{
+  "schemaVersion": 1,
+  "minContractVersion": 7,
+  "packId": "sample.balance",
+  "version": "1.0.0",
+  "name": "Balanced Gallery",
+  "assets": [],
+  "definitions": [{
+    "id": "sample.balance.flow",
+    "name": "Flow",
+    "kind": "gallery-layout",
+    "spec": {
+      "primitive": "VirtualizedGrid",
+      "itemMinWidth": 200,
+      "itemMaxWidth": 380,
+      "spacing": 14,
+      "maxColumns": 5,
+      "scene": { "cardSizing": "adaptive-flow" }
+    }
+  }]
+}
+```
+
+Use `equal-area` for centered cards inside consistent slots, including decorated fixed grids. Use `adaptive-flow` for centered variable-width rows. Both support vertical grids without a height pattern or feed details. At nominal scale the card body covers 57,600 square DIPs, equivalent to 320 by 180. Shared scale accounts for transformed bounds and insets. The Customize footer is outside the card. The original contain, crop and intrinsic options remain available.
+
+### Insights options
+
+| Definition | Additional spec fields |
+|---|---|
+| insights-layout | statWidth 88–240, recordWidth 112–260, breakpoint 640–1280, tiles and stacked booleans |
+| insights-podium | leaderScale 1–1.4, frameRadius 0–48, stage as a local Image asset ID |
+| insights-leaderboard | barHeight 1–12 and stripes boolean |
+| insights-charts | chartStyle line, area, sparkline, bar or horizontal, chartHeight 72–320, diameter 80–240, secondary and tertiary distribution colors |
+| effect | effect.insights as an independent target |
+
+Use the same definition tag such as `palette:dawn` on one theme, one compatible backdrop and one Insights chart in a pack. Settings exposes a separate coordinated choice when all three resolve. It changes only those bindings after confirmation. Individual choices stay independent. Distribution charts retain the native donut and legend. Trends use the selected chart style.
+
+### Anchored lighting
+
+The following layer belongs in a lighting effect variant. Coordinates are normalized to the viewport, with positive angles clockwise from the right. Align the origin with artwork projected into the same viewport. The radius sets beam length and width sets endpoint diameter.
+
+```json
+{"kind":"searchlight","centerX":0.5,"centerY":0.15,"angle":90,"radius":0.48,"width":0.12,"period":8,"opacity":0.2,"color":"#FFDDEEFF","motion":{"swing":32,"phase":0,"feather":0.75,"falloff":0.6,"easing":"sine"}}
+```
+
+Use `directional-glow` for the cone alone or `foil` for a reflected stripe using color and color2. These primitives require a motion object. Phase is a cycle fraction, swing spans 0–180 degrees either side of the anchor angle, feather ranges from 0.01 to 1, falloff from 0 to 1, and easing is sine or linear. Amplitude modulates intensity. A motion mask of rect or circle clips around centerX and centerY in normalized coordinates. Particle layers may also use this mask and a nonnegative integer seed. Retain lower-cost reduced variants and a static fallback. Existing layer, opacity and particle budgets apply.
 
 ## Select from pack
 
-Open **Customize Home** or **Customize Profile** and select **Select from pack** in the inspector. The searchable list shows installed packs with at least one compatible definition for the current editor. Home fills Home Layout, Spotlight, Backdrop and Effect. Profile fills Profile Layout, Media Layout, Backdrop, Profile Effect, Frame, Banner Effect, Card Layout and Card Effect for the Profile being edited. Home Spotlight and Gallery cards continue to render Profile-owned choices through their existing Profile resolution.
+Open **Customize Home**, **Customize Insights** or **Customize Profile** and select **Select from pack** in the inspector. The searchable list shows installed packs with at least one compatible definition for the current editor. Insights fills compatible layout, backdrop, podium, leaderboard, charts and effect slots. Home fills Home Layout, Spotlight, Backdrop and Effect. Profile fills Profile Layout, Media Layout, Backdrop, Profile Effect, Frame, Banner Effect, Card Layout and Card Effect for the Profile being edited. Home Spotlight and Gallery cards continue to render Profile-owned choices through their existing Profile resolution.
 
 Naut selects the first compatible definition in manifest order for each slot and keeps existing selections for omitted slots. You can select another pack or replace any individual choice before **Save Changes** commits the preview. Cancel discards the preview. Gallery Layout and the global Appearance controls have their own pickers.
 
@@ -39,7 +95,7 @@ Direct image intake is intentionally static. More advanced custom frame behavior
 
 ## Converting a private pack
 
-Work on a copy. Declare `minContractVersion` exactly once. Archive entries marked as symbolic links or reparse points are rejected. Preserve pack, definition and asset IDs, artwork bytes, crop, masks, animation timing and text anchors. Set `schemaVersion` to 1 and `minContractVersion` to 6. Increase the pack version. Compare both wide and narrow scenes with the original before replacing the installation. Keep the original archive for recovery. A version change alone cannot repair missing assets or invalid definitions.
+Work on a copy. Declare `minContractVersion` exactly once. Archive entries marked as symbolic links or reparse points are rejected. Preserve pack, definition and asset IDs, artwork bytes, crop, masks, animation timing and text anchors. Set `schemaVersion` to 1 and `minContractVersion` to 6 for existing features or 7 for the extensions above. Increase the pack version. Compare both wide and narrow scenes with the original before replacing the installation. Keep the original archive for recovery. A version change alone cannot repair missing assets or invalid definitions.
 
 For custom navigation keep Vault, Activity and Customize separate. Replace the old four route nodes with one `destinations` region spanning their combined space. Naut supplies Home, Gallery, Insights, Import and Settings in order. Alternatively place named destinations manually and provide `overflow` for omitted routes. Check the compact arrangement as well. Avoid mixing dynamic and manual regions. Leave room for native recovery.
 
@@ -47,7 +103,7 @@ Install through Settings → Presentation. Unsupported components fall back to b
 
 ## Insights components
 
-Each slot is optional and resolves independently. Use the corresponding definition kind and these `spec` fields. Naut owns filters, data, ordering and actions.
+Each slot is optional and resolves independently. See [Insights options](#insights-options) for Contract 7 extensions. Use the corresponding definition kind and these `spec` fields. Naut owns filters, data, ordering and actions.
 
 | Slot | Kind | Fields |
 | --- | --- | --- |
@@ -450,4 +506,4 @@ Recycling and rebinding clear frame, appearance and media transform before loadi
 
 ### Global presets
 
-Settings → Appearance → Presets → Global Presets applies compatible installed Contract 6 collections as a single binding transaction. Theme, typography, control skin and individual surface components remain separately selectable. The preset supplies global defaults for Profile visual slots without bulk rewriting Profiles or changing their media; explicit Profile bindings and non-default legacy choices retain priority. A legacy value identical to the built-in default is treated as inherited. Cancel writes nothing. Selecting the built-in preset clears inherited Profile visual definitions while preserving independent state payloads, including Home Recently. An explicit component Reset retains its own established reset semantics.
+Settings → Appearance → Presets → Global Presets applies compatible installed collections as a single binding transaction. Theme, typography, control skin and individual surface components remain separately selectable. The preset supplies global defaults for Profile visual slots without bulk rewriting Profiles or changing their media; explicit Profile bindings and non-default legacy choices retain priority. A legacy value identical to the built-in default is treated as inherited. Cancel writes nothing. Selecting the built-in preset clears inherited Profile visual definitions while preserving independent state payloads, including Home Recently. An explicit component Reset retains its own established reset semantics.

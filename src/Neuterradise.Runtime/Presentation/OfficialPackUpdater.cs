@@ -73,7 +73,7 @@ public sealed class OfficialPackUpdater
                 if (pack.Origin != PackOrigin.User || pack.IsStandaloneAsset || pack.Diagnostics.Any(d => d.IsError && d.Code != PackDiagnosticCodes.ContractRetired)
                     || !Version.TryParse(pack.Manifest.Version, out var installed)) continue;
                 var entry = entries.FirstOrDefault(candidate => candidate.PackId == pack.PackId);
-                if (entry is null || entry.MinContractVersion != PresentationContract.Version
+                if (entry is null || !PresentationContract.Supports(entry.MinContractVersion)
                     || Version.Parse(entry.Version) <= installed
                     || !entry.Predecessors.Any(previous => previous.Version == pack.Manifest.Version
                         && previous.ContentHash == pack.ContentHash)) continue;

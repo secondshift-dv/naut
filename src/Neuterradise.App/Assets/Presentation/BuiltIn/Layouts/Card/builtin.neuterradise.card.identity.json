@@ -39,7 +39,7 @@
             {
               "type": "stack",
               "column": 1,
-              "spacing": 4,
+              "spacing": 5,
               "children": [
                 {
                   "type": "text",

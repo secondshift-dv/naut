@@ -951,6 +951,8 @@ public sealed partial class PresentationCompiler
     private static EffectPlan? CompileEffect(JsonElement spec, SpecContext context)
     {
         var targets = context.StringList(spec, "targets").ToHashSet(StringComparer.Ordinal);
+        if (targets.Contains(PresentationSlots.InsightsEffect) && context.Manifest.MinContractVersion < 7)
+            context.Error("targets", "Insights effects require Contract 7.");
         if (targets.Count == 0 || targets.Any(t => t != "all" && !PresentationEffectTargets.IsKnown(t)))
             context.Error("targets", "Effects declare compatible engine attachment targets.");
         var environment = CompileBackdrop(spec, context, deriveEffectVariants: true);

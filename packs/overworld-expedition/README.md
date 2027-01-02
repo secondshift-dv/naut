@@ -1,6 +1,6 @@
-# Voxel Playground 6.0.0
+# Voxel Playground 7.0.0
 
-Source requires Presentation Contract 6. Published 3.0.0 downloads require Naut v0.0.29 or later (Contract 3).
+Source requires Naut 0.1.2 with Presentation Contract 7. Published 3.0.0 downloads require Naut v0.0.29 or later (Contract 3).
 
 Creative Hub puts the projects you can resume first. Below, World Portal sits beside the activity and statistics panels, with a stacked arrangement in a narrow window.
 
@@ -36,3 +36,5 @@ Choose available Themes, Typography and Controls in **Settings → Appearance**.
 [Download 3.0.0](https://secondshift-dv.github.io/naut/packs/overworld-expedition-3.0.0.ntpack) · [2.1.0 archive](https://secondshift-dv.github.io/naut/packs/overworld-expedition-2.1.0.ntpack)
 
 Original work by **secondshift-dv**, CC BY 4.0. See [license](LICENSE.txt) and [provenance](PROVENANCE.txt).
+
+Choose Achievements Flow in Gallery for balanced portrait and landscape cards. The original Gallery layout remains available. In Customize Insights choose Achievements Overview and select a chart style (Achievements Trends). In Appearance, choose a coordinated palette to apply the matching theme, backdrop and charts together.

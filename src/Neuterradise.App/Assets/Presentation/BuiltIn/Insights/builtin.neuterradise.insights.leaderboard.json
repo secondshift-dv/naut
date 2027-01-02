@@ -4,7 +4,9 @@
   "name": "Atelier Leaderboard",
   "version": "1.0.0",
   "spec": {
-    "thumbnailSize": 44,
-    "bars": true
+    "thumbnailSize": 48,
+    "bars": true,
+    "stripes": true,
+    "barHeight": 4
   }
 }

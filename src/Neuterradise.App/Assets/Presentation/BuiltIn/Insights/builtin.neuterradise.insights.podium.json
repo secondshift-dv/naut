@@ -5,6 +5,8 @@
   "version": "1.0.0",
   "spec": {
     "style": "podium",
-    "portraitSize": 112
+    "portraitSize": 108,
+    "leaderScale": 1.22,
+    "frameRadius": 14
   }
 }

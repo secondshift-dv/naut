@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
   "packId": "conceal",
-  "version": "6.0.0",
+  "version": "7.0.0",
   "name": "Conceal",
   "description": "A quiet index with deliberately limited information at rest.",
-  "minContractVersion": 6,
+  "minContractVersion": 7,
   "assets": [
     {
       "id": "backdrop-paper",
@@ -295,7 +295,10 @@
             ]
           }
         }
-      }
+      },
+      "tags": [
+        "palette:theme"
+      ]
     },
     {
       "id": "conceal.backdrop-glass",
@@ -467,7 +470,10 @@
           }
         },
         "artwork": "theme-tracing"
-      }
+      },
+      "tags": [
+        "palette:theme"
+      ]
     },
     {
       "id": "conceal.home",
@@ -966,7 +972,8 @@
           "effect.home",
           "effect.profile",
           "effect.card",
-          "effect.profile.banner"
+          "effect.profile.banner",
+          "effect.insights"
         ],
         "interactionOnly": false,
         "variants": {
@@ -1001,6 +1008,204 @@
             ]
           }
         }
+      }
+    },
+    {
+      "id": "conceal.insights-layout",
+      "kind": "insights-layout",
+      "name": "Folio Overview",
+      "spec": {
+        "spacing": 20,
+        "maxWidth": 1200,
+        "recordsFirst": false,
+        "statWidth": 146,
+        "recordWidth": 178,
+        "tiles": false,
+        "stacked": true,
+        "breakpoint": 900
+      }
+    },
+    {
+      "id": "conceal.insights-podium",
+      "kind": "insights-podium",
+      "name": "Folio Honors",
+      "spec": {
+        "style": "row",
+        "portraitSize": 92,
+        "frameRadius": 8,
+        "leaderScale": 1,
+        "gold": "#FFF1C671",
+        "silver": "#FFC1D5E4",
+        "bronze": "#FFCA9067",
+        "stage": "backdrop-paper"
+      }
+    },
+    {
+      "id": "conceal.insights-ranking",
+      "kind": "insights-leaderboard",
+      "name": "Folio Ranking",
+      "spec": {
+        "thumbnailSize": 48,
+        "bars": true,
+        "stripes": true,
+        "barHeight": 3
+      }
+    },
+    {
+      "id": "conceal.insights-chart",
+      "kind": "insights-charts",
+      "name": "Folio Trends",
+      "spec": {
+        "accent": "#FF785B48",
+        "secondary": "#FF537677",
+        "tertiary": "#FFA6724A",
+        "chartStyle": "line",
+        "chartHeight": 154,
+        "diameter": 156,
+        "ringWidth": 12,
+        "fill": false
+      },
+      "tags": [
+        "palette:theme"
+      ]
+    },
+    {
+      "id": "conceal.gallery-balanced",
+      "kind": "gallery-layout",
+      "name": "Folio Flow",
+      "description": "Keep the reading order and balance the area of portraits and wide cards.",
+      "spec": {
+        "primitive": "VirtualizedGrid",
+        "itemMinWidth": 240,
+        "itemMaxWidth": 380,
+        "spacing": 14,
+        "maxColumns": 6,
+        "scene": {
+          "background": {
+            "variants": {
+              "full": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "backdrop-paper",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FFE5DCC9",
+                    "opacity": 0.35
+                  }
+                ]
+              },
+              "reduced": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "backdrop-paper",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FFE5DCC9",
+                    "opacity": 0.35
+                  }
+                ]
+              },
+              "fallback": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "backdrop-paper",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FFE5DCC9",
+                    "opacity": 0.35
+                  }
+                ]
+              }
+            }
+          },
+          "itemOverlay": "gallery-architecture",
+          "itemInset": 0.055,
+          "cardSizing": "adaptive-flow",
+          "cardRotation": -2,
+          "cardSkew": 0,
+          "overlayPlacement": "front"
+        }
+      }
+    },
+    {
+      "id": "conceal.effect-finish",
+      "name": "Paper Glint",
+      "kind": "effect",
+      "spec": {
+        "channel": "lighting",
+        "targets": [
+          "effect.card",
+          "effect.insights",
+          "effect.gallery"
+        ],
+        "variants": {
+          "full": {
+            "layers": [
+              {
+                "kind": "foil",
+                "centerX": 0.5,
+                "centerY": 0.5,
+                "radius": 0.82,
+                "width": 0.19,
+                "angle": 22,
+                "opacity": 0.12,
+                "color": "#FFBCAA88",
+                "period": 12,
+                "motion": {
+                  "swing": 28,
+                  "feather": 0.9,
+                  "phase": 0.125
+                }
+              }
+            ]
+          },
+          "reduced": {
+            "layers": [
+              {
+                "kind": "foil",
+                "centerX": 0.5,
+                "centerY": 0.5,
+                "radius": 0.82,
+                "width": 0.19,
+                "angle": 22,
+                "opacity": 0.07,
+                "color": "#FFBCAA88",
+                "period": 22,
+                "motion": {
+                  "swing": 28,
+                  "feather": 0.9,
+                  "phase": 0.125
+                }
+              }
+            ]
+          },
+          "fallback": {
+            "static": true,
+            "layers": [
+              {
+                "kind": "radial-glow",
+                "color": "#FFBCAA88",
+                "radius": 0.45,
+                "opacity": 0.06
+              }
+            ]
+          }
+        }
+      },
+      "performance": {
+        "tier": "light",
+        "maxAnimatedLayers": 1,
+        "offscreenPolicy": "pause",
+        "continuousAnimation": true
       }
     }
   ],

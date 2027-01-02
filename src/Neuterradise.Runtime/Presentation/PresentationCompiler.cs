@@ -37,7 +37,7 @@ public sealed partial class PresentationCompiler
 
     /// <summary>Compiles (or returns the cached plan for) one definition. Returns null when it fails closed.</summary>
     public CompiledDefinition? Compile(InstalledPack pack, PresentationDefinition definition) =>
-        pack.Manifest.MinContractVersion != PresentationContract.Version ? null : _cache.GetOrAdd((pack.PackId, definition.Id, pack.ContentHash), cacheKey =>
+        !PresentationContract.Supports(pack.Manifest.MinContractVersion) ? null : _cache.GetOrAdd((pack.PackId, definition.Id, pack.ContentHash), cacheKey =>
         {
             var compiled = CompileCore(pack.Manifest, pack.Origin, definition, _assets, _themes, out _, pack.ContentHash);
             var identity = $"pack-art:{pack.PackId}:{cacheKey.Hash}:{definition.Id}";
@@ -54,8 +54,8 @@ public sealed partial class PresentationCompiler
     /// <summary>Install-time validation: compiles every definition without an asset store.</summary>
     public static IReadOnlyList<PackDiagnostic> ValidateDefinitions(PresentationPackManifest manifest)
     {
-        if (manifest.MinContractVersion != PresentationContract.Version)
-            return [new(manifest.MinContractVersion < PresentationContract.Version ? PackDiagnosticCodes.ContractRetired : PackDiagnosticCodes.ContractTooNew,
+        if (!PresentationContract.Supports(manifest.MinContractVersion))
+            return [new(manifest.MinContractVersion < PresentationContract.OldestSupported ? PackDiagnosticCodes.ContractRetired : PackDiagnosticCodes.ContractTooNew,
                 manifest.PackId, $"Rendering requires Contract {PresentationContract.Version}.")];
         var diagnostics = new List<PackDiagnostic>();
         var themes = new ThemeLoader();
@@ -90,6 +90,11 @@ public sealed partial class PresentationCompiler
         {
             using var document = JsonDocument.Parse(definition.SpecJson);
             var spec = document.RootElement;
+            if (manifest.MinContractVersion < 7 && definition.Kind.StartsWith("insights-", StringComparison.Ordinal)
+                && spec.EnumerateObject().Any(field => field.Name is "statWidth" or "recordWidth" or "breakpoint" or "tiles" or "stacked"
+                    or "leaderScale" or "frameRadius" or "stage" or "barHeight" or "stripes" or "chartStyle" or "chartHeight"
+                    or "diameter" or "secondary" or "tertiary"))
+                context.Error("spec", "Extended Insights styling requires Contract 7.");
             object? plan = definition.Kind switch
             {
                 DefinitionKinds.Theme => CompileTheme(spec, context, themes),
@@ -98,17 +103,25 @@ public sealed partial class PresentationCompiler
                 DefinitionKinds.SpotlightStyle => CompileSpotlight(spec, context),
                 DefinitionKinds.InsightsLayout => new InsightsLayoutPlan(
                     context.Number(spec, "spacing", 20, 8, 36), context.Number(spec, "maxWidth", 1320, 800, 1800),
-                    context.Bool(spec, "recordsFirst", true)),
+                    context.Bool(spec, "recordsFirst", true), context.Number(spec, "statWidth", 142, 88, 240),
+                    context.Number(spec, "recordWidth", 160, 112, 260), context.Number(spec, "breakpoint", 840, 640, 1280),
+                    context.Bool(spec, "tiles", false), context.Bool(spec, "stacked", false)),
                 DefinitionKinds.InsightsPodium => new InsightsPodiumPlan(
                     context.Enum(spec, "style", ["podium", "row", "list"], "podium"),
                     context.Number(spec, "portraitSize", 112, 56, 164),
                     context.Color(spec, "gold", "#FFE4BF79"), context.Color(spec, "silver", "#FFB6C8DC"),
-                    context.Color(spec, "bronze", "#FFD89A79")),
+                    context.Color(spec, "bronze", "#FFD89A79"), context.Number(spec, "leaderScale", 1.17, 1, 1.4),
+                    context.Number(spec, "frameRadius", 16, 0, 48),
+                    context.OptionalString(spec, "stage") is { } stage ? context.Asset(stage, PackAssetKind.Image, "stage") : null),
                 DefinitionKinds.InsightsLeaderboard => new InsightsLeaderboardPlan(
-                    context.Number(spec, "thumbnailSize", 44, 28, 68), context.Bool(spec, "bars", true)),
+                    context.Number(spec, "thumbnailSize", 44, 28, 68), context.Bool(spec, "bars", true),
+                    context.Number(spec, "barHeight", 3, 1, 12), context.Bool(spec, "stripes", false)),
                 DefinitionKinds.InsightsCharts => new InsightsChartsPlan(
                     context.Color(spec, "accent", "token:accent"), context.Number(spec, "ringWidth", 16, 6, 30),
-                    context.Bool(spec, "fill", true)),
+                    context.Bool(spec, "fill", true), context.Enum(spec, "chartStyle", ["line", "area", "bar", "horizontal", "sparkline"], "line"),
+                    context.Number(spec, "chartHeight", 116, 72, 320), context.Number(spec, "diameter", 144, 80, 240),
+                    spec.TryGetProperty("secondary", out _) ? context.Color(spec, "secondary", "token:accent") : null,
+                    spec.TryGetProperty("tertiary", out _) ? context.Color(spec, "tertiary", "token:accent") : null),
                 DefinitionKinds.GalleryLayout => CompileGalleryLayout(spec, context),
                 DefinitionKinds.ProfileCard => CompileCard(spec, context),
                 DefinitionKinds.ProfileLayout => CompileProfileLayout(spec, context),
@@ -303,7 +316,22 @@ public sealed partial class PresentationCompiler
 
     private static BackdropLayer? CompileLayer(JsonElement layer, SpecContext context, string at)
     {
-        var kind = context.Enum(layer, "kind", LayerKinds, "gradient");
+        var modern = context.Manifest.MinContractVersion >= 7;
+        var kind = context.Enum(layer, "kind", modern ? [.. LayerKinds, "searchlight", "directional-glow", "foil"] : LayerKinds, "gradient");
+        LightMotion? motion = null;
+        if (layer.TryGetProperty("motion", out var m))
+        {
+            if (!modern || m.ValueKind != JsonValueKind.Object || kind is not ("searchlight" or "directional-glow" or "foil" or "particles"))
+                context.Error(at, "Motion requires a Contract 7 light, foil or particle layer.");
+            else
+                motion = new(context.Number(m, "phase", 0, 0, 1), context.Number(m, "swing", 25, 0, 180),
+                    context.Number(m, "feather", .4, .01, 1), context.Number(m, "falloff", .7, 0, 1),
+                    (int)context.Number(m, "seed", 4242, 0, int.MaxValue),
+                    context.Enum(m, "mask", ["none", "circle", "rect"], "none"),
+                    context.Enum(m, "easing", ["sine", "linear"], "sine"));
+        }
+        if (kind is "searchlight" or "directional-glow" or "foil" && motion is null)
+            context.Error(at, "An anchored light requires a motion object.");
         string? assetPath = null;
         string? source = null;
         if (kind is "image" or "video" or "lottie")
@@ -355,7 +383,7 @@ public sealed partial class PresentationCompiler
             Drift: context.Number(layer, "drift", 0.015, 0, 0.2),
             Twinkle: context.Number(layer, "twinkle", 0.45, 0, 0.5),
             SpawnRegion: context.Enum(layer, "spawnRegion", ["all", "upper", "lower", "edges"], "all"),
-            AssetIdentity: assetPath is null ? null : context.ContentHash);
+            AssetIdentity: assetPath is null ? null : context.ContentHash, Motion: motion);
     }
 
     // ---------------------------------------------------------------- structure
@@ -485,7 +513,13 @@ public sealed partial class PresentationCompiler
                 var background = ReadEnvironment("background");
                 var foreground = ReadEnvironment("foreground");
                 var overlay = context.OptionalString(authored, "itemOverlay");
-                var sizing = context.Enum(authored, "cardSizing", ["contain", "intrinsic", "crop"], "contain");
+                var sizing = context.Enum(authored, "cardSizing", context.Manifest.MinContractVersion >= 7
+                    ? ["contain", "intrinsic", "crop", "equal-area", "adaptive-flow"]
+                    : ["contain", "intrinsic", "crop"], "contain");
+                if (sizing is "equal-area" or "adaptive-flow" && (pattern is not null
+                    || primitive is not (CollectionPrimitives.Grid or CollectionPrimitives.UniformGrid or CollectionPrimitives.AdaptiveWall)
+                    || context.String(spec, "toolbar", "catalog") == "feed"))
+                    context.Error("scene.cardSizing", "Balanced cards require a vertical grid without detail rows or a height pattern.");
                 if (sizing == "crop" && primitive is (CollectionPrimitives.AdaptiveWall or CollectionPrimitives.SingleColumn)
                     && context.String(spec, "toolbar", "standard") == "feed")
                     context.Error("scene.cardSizing", "Catalogue detail rows require uncropped Cards.");
@@ -493,9 +527,9 @@ public sealed partial class PresentationCompiler
                     context.Error("scene.cardSizing", "Intrinsic masonry requires a vertical grid or shelf collection.");
                 var fixedSlot = context.Bool(authored, "fixedSlot", false);
                 var compactColumns = (int)context.Number(authored, "compactColumns", 0, 0, 16);
-                if (fixedSlot && (aspect is null || pattern is not null || sizing != "contain"
+                if (fixedSlot && (aspect is null || pattern is not null || sizing is not ("contain" or "equal-area")
                     || primitive is not (CollectionPrimitives.Grid or CollectionPrimitives.UniformGrid or CollectionPrimitives.AdaptiveWall)))
-                    context.Error("scene.fixedSlot", "A fixed slot requires itemAspect, contain sizing, and a uniform vertical grid without heightPattern.");
+                    context.Error("scene.fixedSlot", "A fixed slot requires itemAspect, contain or equal-area sizing, and a uniform vertical grid without heightPattern.");
                 if (compactColumns > 0 && !fixedSlot)
                     context.Error("scene.compactColumns", "Compact columns require a fixed slot.");
                 var viewportArtwork = context.OptionalString(authored, "viewportArtwork");

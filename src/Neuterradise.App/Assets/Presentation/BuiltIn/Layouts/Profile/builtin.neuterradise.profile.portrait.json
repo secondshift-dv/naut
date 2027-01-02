@@ -53,7 +53,7 @@
     },
     "scene": {
       "type": "stack",
-      "spacing": 22,
+      "spacing": 18,
       "children": [
         {
           "type": "semantic",
@@ -63,9 +63,9 @@
           "type": "columns",
           "columns": [
             "*",
-            "2.5*"
+            "2.25*"
           ],
-          "spacing": 24,
+          "spacing": 20,
           "children": [
             {
               "type": "stack",

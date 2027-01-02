@@ -12,10 +12,10 @@ public enum VisualTier
     Fallback,
 }
 
-public sealed record InsightsLayoutPlan(double Spacing, double MaxWidth, bool RecordsFirst);
-public sealed record InsightsPodiumPlan(string Style, double PortraitSize, string Gold, string Silver, string Bronze);
-public sealed record InsightsLeaderboardPlan(double ThumbnailSize, bool Bars);
-public sealed record InsightsChartsPlan(string Accent, double RingWidth, bool Fill);
+public sealed record InsightsLayoutPlan(double Spacing, double MaxWidth, bool RecordsFirst, double StatWidth = 142, double RecordWidth = 160, double Breakpoint = 840, bool Tiles = false, bool Stacked = false);
+public sealed record InsightsPodiumPlan(string Style, double PortraitSize, string Gold, string Silver, string Bronze, double LeaderScale = 1.17, double FrameRadius = 16, string? Stage = null);
+public sealed record InsightsLeaderboardPlan(double ThumbnailSize, bool Bars, double BarHeight = 3, bool Stripes = false);
+public sealed record InsightsChartsPlan(string Accent, double RingWidth, bool Fill, string Style = "line", double Height = 116, double Diameter = 144, string? Secondary = null, string? Tertiary = null);
 
 /// <summary>
 /// A compiled, immutable, renderer-ready definition. Plans hold resolved values and asset handles only:
@@ -105,11 +105,23 @@ public sealed record BackdropLayer(
     double Drift = 0.015,
     double Twinkle = 0.45,
     string SpawnRegion = "all",
-    string? AssetIdentity = null);
+    string? AssetIdentity = null,
+    LightMotion? Motion = null);
+
+public sealed record LightMotion(double Phase, double Swing, double Feather, double Falloff,
+    int Seed, string Mask, string Easing)
+{
+    public double Offset(double seconds, double period, double speed)
+    {
+        var cycle = seconds * speed / period + Phase;
+        return Easing == "linear" ? 1 - 4 * Math.Abs(cycle - Math.Floor(cycle) - .5)
+            : Math.Sin(2 * Math.PI * cycle);
+    }
+}
 
 public sealed record BackdropVariant(IReadOnlyList<BackdropLayer> Layers, bool Static = false)
 {
-    public bool IsAnimated => !Static && Layers.Any(layer => layer.Kind is "particles" or "fog" or "light-sweep" or "video" or "lottie"
+    public bool IsAnimated => !Static && Layers.Any(layer => layer.Kind is "particles" or "fog" or "light-sweep" or "searchlight" or "directional-glow" or "foil" or "video" or "lottie"
         || (layer.Kind == "noise" && layer.Amplitude > 0)
         || (layer.Amplitude > 0 && layer.Kind is "gradient" or "radial-glow" or "image" or "grid-field" or "wave-field"));
 }
@@ -325,9 +337,69 @@ public sealed record GalleryScenePlan(BackdropPlan? Background, BackdropPlan? Fo
 {
     public GalleryViewportMotionPlan? ViewportMotion { get; init; }
 
-    public (double Width, double Height) FitCard(double width, double height, double aspect)
+    // Rows use one projected scale. Unused space centers a row, including the last one.
+    public double ArrangeFlow(double width, double maximumWidth, int columns, double spacing, double footer,
+        int count, Func<int, double> aspectAt, Action<int, int, double, double, double, double> place)
+    {
+        if (count == 0) return 0;
+        ArgumentOutOfRangeException.ThrowIfLessThan(columns, 1);
+        var largest = 1d;
+        for (var i = 0; i < count; i++)
+            largest = Math.Max(largest, ProjectedSize(aspectAt(i)).Width);
+        var side = Math.Min(240 / (1 - 2 * ItemInset), Math.Min(width, maximumWidth) / largest);
+        var y = 0d;
+        var row = new (double Width, double Height)[Math.Min(count, columns)];
+        for (var start = 0; start < count;)
+        {
+            var used = 0d;
+            var tallest = 0d;
+            var n = 0;
+            while (start + n < count && n < row.Length)
+            {
+                var (w, h) = ProjectedSize(aspectAt(start + n));
+                if (n != 0 && used + spacing + w * side > width) break;
+                row[n] = (w * side, h * side + footer);
+                used += row[n].Width + (n == 0 ? 0 : spacing);
+                tallest = Math.Max(tallest, row[n].Height);
+                n++;
+            }
+            var x = (width - used) / 2;
+            for (var i = 0; i < n; i++)
+            {
+                var item = row[i];
+                place(start + i, i, x, y + (tallest - item.Height) / 2, item.Width, item.Height);
+                x += item.Width + spacing;
+            }
+            y += tallest + spacing;
+            start += n;
+        }
+        return y - spacing;
+    }
+
+    public (double Width, double Height) ProjectedSize(double aspect)
+    {
+        var radians = CardRotation * Math.PI / 180;
+        var skew = Math.Tan(CardSkew * Math.PI / 180);
+        var c = Math.Cos(radians);
+        var s = Math.Sin(radians);
+        var root = Math.Sqrt(aspect);
+        return (Math.Abs(c) * root + Math.Abs(c * skew - s) / root,
+            Math.Abs(s) * root + Math.Abs(s * skew + c) / root);
+    }
+
+    public (double Width, double Height) FitCard(double width, double height, double aspect,
+        double narrowest = 0.63, double widest = 16d / 9)
     {
         aspect = Math.Max(0.3, aspect);
+        if (CardSizing == "equal-area")
+        {
+            // Projected bounds are convex in log aspect. Only the two extremes are needed.
+            var portrait = ProjectedSize(Math.Min(narrowest, aspect));
+            var landscape = ProjectedSize(Math.Max(widest, aspect));
+            var side = Math.Min(240, Math.Min(width / Math.Max(portrait.Width, landscape.Width),
+                height / Math.Max(portrait.Height, landscape.Height)));
+            return (side * Math.Sqrt(aspect), side / Math.Sqrt(aspect));
+        }
         var rotation = CardRotation * Math.PI / 180;
         var skew = Math.Tan(CardSkew * Math.PI / 180);
         var cos = Math.Cos(rotation);

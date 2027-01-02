@@ -923,7 +923,7 @@ public sealed class PreviewSession
     {
         CustomizationCategories.Home => HomePackSlots,
         CustomizationCategories.Insights => [PresentationSlots.InsightsLayout, PresentationSlots.InsightsBackdrop,
-            PresentationSlots.InsightsPodium, PresentationSlots.InsightsLeaderboard, PresentationSlots.InsightsCharts],
+            PresentationSlots.InsightsPodium, PresentationSlots.InsightsLeaderboard, PresentationSlots.InsightsCharts, PresentationSlots.InsightsEffect],
         CustomizationCategories.Profile when ProfileWorking is not null => ProfilePackSlots,
         _ => [],
     };
@@ -933,6 +933,24 @@ public sealed class PreviewSession
             && (pack.Origin == PackOrigin.BuiltIn || new[] { PresentationSlots.Theme, PresentationSlots.HomeLayout, PresentationSlots.GalleryLayout,
                     PresentationSlots.ProfileLayout, PresentationSlots.ProfileCard }.All(slot => FirstPackDefinition(pack, slot) is not null)))
         .ToArray();
+
+    public bool TrySelectPalette(string packId, string tag)
+    {
+        EnsureOpen();
+        if (!tag.StartsWith("palette:", StringComparison.Ordinal)
+            || !_runtime.PackStore.TryGetPack(packId, out var pack) || pack?.Manifest.MinContractVersion != 7) return false;
+        string[] slots = [PresentationSlots.Theme, PresentationSlots.InsightsBackdrop, PresentationSlots.InsightsCharts];
+        var choices = slots.Select(slot => FirstPackDefinition(pack, slot, tag)).ToArray();
+        if (choices.Any(choice => choice is null)) return false;
+        for (var i = 0; i < slots.Length; i++)
+        {
+            var scope = i == 0 ? ScopeKind.Global : ScopeKind.Surface;
+            var state = Working.Get(scope, ScopeIdFor(scope, slots[i]), slots[i])?.StateJson;
+            SelectCore(slots[i], scope, choices[i]!.Ref, state, choices[i]);
+        }
+        NotifyChanged(null);
+        return true;
+    }
 
     public bool TrySelectGlobalPreset(string packId)
     {
@@ -993,12 +1011,13 @@ public sealed class PreviewSession
     private static bool IsSelectablePack(InstalledPack pack) =>
         pack.Origin == PackOrigin.User && pack.IsUsable && !pack.IsStandaloneAsset;
 
-    private CompiledDefinition? FirstPackDefinition(InstalledPack pack, string slot)
+    private CompiledDefinition? FirstPackDefinition(InstalledPack pack, string slot, string? tag = null)
     {
         var kind = PresentationSlots.Get(slot).Kind;
         foreach (var definition in pack.Manifest.Definitions)
         {
-            if (definition.Kind == kind
+            if (slot == PresentationSlots.InsightsEffect && pack.Manifest.MinContractVersion < 7) return null;
+            if (definition.Kind == kind && (tag is null || definition.Tags.Contains(tag))
                 && _runtime.Find(new DefinitionRef(pack.PackId, definition.Id)) is { } compiled
                 && compiled.Kind == kind
                 && PresentationRuntime.SupportsSlot(compiled, slot)

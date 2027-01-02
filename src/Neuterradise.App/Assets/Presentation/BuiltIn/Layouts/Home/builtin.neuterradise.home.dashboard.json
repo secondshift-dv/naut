@@ -5,9 +5,9 @@
   "spec": {
     "hero": {
       "placement": "split",
-      "heightFraction": 0.38,
-      "minHeight": 180,
-      "maxHeight": 440
+      "heightFraction": 0.42,
+      "minHeight": 200,
+      "maxHeight": 460
     },
     "rails": [
       {

@@ -32,7 +32,7 @@ public sealed class SettingsSurface : Surface
     private bool _hasRendered;
     private SettingsSection _renderedSection;
     private SettingsSubsection? _renderedSubsection;
-    private string _appearanceGroup = "style";
+    private string _appearanceGroup = "presets";
     private string _appearanceStyle = PresentationSlots.Theme;
     private bool _appearancePackOverrides;
     private UIElement? _appearanceContent;
@@ -144,6 +144,7 @@ public sealed class SettingsSurface : Surface
             && _presentationTab != PresentationManagementView.DefaultTab;
         if (target.Section == SettingsSection.Presentation)
             _presentationTab = PresentationManagementView.DefaultTab;
+        if (target.Section == SettingsSection.Appearance) _appearanceGroup = "presets";
         var refreshAppearance = target.Section == SettingsSection.Appearance && _vm.ActiveSection == target.Section;
         _vm.ApplyRoute(target);
         if (refreshOpenPresentation) Render();
@@ -589,16 +590,29 @@ public sealed class SettingsSurface : Surface
             choices.Children.Add(AppearanceControl(UI.Tab(name, selected, () => Services.RunUserAction(ApplyGlobalPresetAsync(id, name),
                 "SettingsSurface.ApplyGlobalPreset", UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."))), "preset." + id));
         }
+        foreach (var theme in Services.Presentation.DefinitionsOf(DefinitionKinds.Theme))
+        foreach (var tag in theme.Tags.Where(t => t.StartsWith("palette:", StringComparison.Ordinal)).Distinct())
+        {
+            var preview = Services.Presentation.BeginPreview(PresentationContext.Global);
+            var usable = preview.TrySelectPalette(theme.Ref.PackId, tag);
+            var selected = usable && slots.Select(slot => preview.Resolve(slot).Definition).SequenceEqual(baseline);
+            preview.Cancel();
+            if (!usable) continue;
+            var label = theme.Name + " + " + UI.T("Insights.Charts", "Charts") + " + " + UI.T("Insights.Backdrop", "Backdrop");
+            choices.Children.Add(UI.Tab(label, selected, () => Services.RunUserAction(
+                ApplyGlobalPresetAsync(theme.Ref.PackId, label, tag), "SettingsSurface.ApplyPalette",
+                UI.T("Customize.ApplyFailed", "Could not apply. Nothing was changed."))));
+        }
         return UI.Section(UI.T("Settings.Appearance.GlobalPreset", "Global Presets"),
             UI.T("Settings.Appearance.GlobalPreset.Desc", "Apply coordinated global appearance defaults while preserving individual Profile overrides and media."), choices);
     }
 
-    private async Task ApplyGlobalPresetAsync(string packId, string name)
+    private async Task ApplyGlobalPresetAsync(string packId, string name, string? palette = null)
     {
         var session = Services.Presentation.BeginPreview(PresentationContext.Global);
-        if (!session.TrySelectGlobalPreset(packId)) { session.Cancel(); return; }
+        if (!(palette is null ? session.TrySelectGlobalPreset(packId) : session.TrySelectPalette(packId, palette))) { session.Cancel(); return; }
         if (!await Services.ConfirmAsync(UI.T("Settings.Appearance.GlobalPreset", "Global Presets"),
-            UI.F("Settings.Appearance.GlobalPreset.Confirm", "Apply {0} to global appearance, Home, Gallery and Profile defaults?", name),
+            palette is not null ? name : UI.F("Settings.Appearance.GlobalPreset.Confirm", "Apply {0} to global appearance, Home, Gallery and Profile defaults?", name),
             UI.T("Common.Save", "Save")).ConfigureAwait(true))
         {
             session.Cancel();

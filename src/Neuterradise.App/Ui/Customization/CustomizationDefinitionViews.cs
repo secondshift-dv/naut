@@ -250,7 +250,7 @@ public sealed partial class CustomizationCenter
         var context = new PresentationContext("gallery", sample.ProfileId, null, profile);
         var definition = _services.Presentation.ResolveCompiled(PresentationSlots.ProfileCard, context);
         var data = CardDataFactory.From(sample, _services.Presentation, 320, 640);
-        var aspect = Math.Max(0.45, definition.PlanAs<CardPlan>().Aspect);
+        var aspect = Math.Max(0.3, definition.PlanAs<CardPlan>().Aspect);
         var isSingleColumn = layout.Primitive is CollectionPrimitives.SingleColumn or CollectionPrimitives.List;
         var isShelf = layout.Primitive == CollectionPrimitives.Shelves;
         var collection = isSingleColumn
@@ -273,6 +273,11 @@ public sealed partial class CustomizationCenter
             var slotHeight = layout.Scene?.FixedSlot == true && layout.ItemAspect is { } fixedAspect ? 280 / fixedAspect
                 : layout.HeightPattern is { } pattern && layout.Scene?.CardSizing != "intrinsic"
                 ? 280 / pattern[index % pattern.Count] : layout.Scene?.CardSizing == "intrinsic" ? 280 / aspect : isSingleColumn ? 180 : isShelf ? 220 : 260;
+            if (layout.Scene is { CardSizing: "adaptive-flow" } flow)
+            {
+                var projection = flow.ProjectedSize(aspect);
+                slotHeight = 280 * projection.Height / projection.Width;
+            }
             var slot = new Grid { Width = 280, Height = slotHeight };
             var inset = layout.Scene?.ItemInset ?? 0;
             var scene = layout.Scene;

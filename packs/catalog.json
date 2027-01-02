@@ -4,11 +4,15 @@
     {
       "slug": "celestial",
       "packId": "neuterradise.celestial",
-      "version": "6.0.0",
+      "version": "7.0.0",
       "name": "Nightfall Murim",
       "author": "secondshift-dv",
       "preview": "preview.png",
       "predecessors": [
+        {
+          "version": "6.0.0",
+          "contentHash": "078a9315ba6dddf71c9419fe29263ea28c96a1fc04f6529971a95b39de810d3f"
+        },
         {
           "version": "4.0.0",
           "contentHash": "5e70d03ed795de6371de6508b408ca65dcb6a96db51de478e5706ac8765a332f"
@@ -24,13 +28,17 @@
       ]
     },
     {
-      "version": "6.0.0",
+      "version": "7.0.0",
       "author": "secondshift-dv",
       "name": "Voxel Playground",
       "packId": "naut.overworld-expedition",
       "preview": "preview.png",
       "slug": "overworld-expedition",
       "predecessors": [
+        {
+          "version": "6.0.0",
+          "contentHash": "2f5562464118d5bc1fee4ee07c32cb3d37367eb6de095f6c23e036b7691dca14"
+        },
         {
           "version": "4.0.0",
           "contentHash": "9ec292126fc4b4077d074c530a61b3f5b8691206468bc6f898fe3d29c1e202a5"
@@ -48,11 +56,15 @@
     {
       "slug": "black-dossier",
       "packId": "naut.black-dossier",
-      "version": "6.0.0",
+      "version": "7.0.0",
       "name": "Black Dossier",
       "author": "secondshift-dv",
       "preview": "preview.png",
       "predecessors": [
+        {
+          "version": "6.0.0",
+          "contentHash": "6d8440cb02b506368a32b6e9aee60e190a706d09f6321b542005f5a56cde6b73"
+        },
         {
           "version": "4.0.0",
           "contentHash": "0b375f9c8f4da721f6df20a332d885386e870e7c25ab64b94c894f35ecfe33cc"
@@ -70,11 +82,15 @@
     {
       "slug": "conceal",
       "packId": "conceal",
-      "version": "6.0.0",
+      "version": "7.0.0",
       "name": "Conceal",
       "author": "secondshift-dv",
       "preview": "preview.png",
       "predecessors": [
+        {
+          "version": "6.0.0",
+          "contentHash": "5ea86edaa5810dfe6bc7c775b0dafe2c659d06d9198de48091c4a76d1832e66f"
+        },
         {
           "version": "4.0.0",
           "contentHash": "72a20458cbd888d4ea71056c0319892557da2ede007e4affbfc621825d14c438"

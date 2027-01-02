@@ -27,7 +27,7 @@
         {
           "type": "scrim",
           "direction": "to-top",
-          "from": "#D70C131B",
+          "from": "#E00C131B",
           "to": "#1A0C131B"
         },
         {
@@ -49,7 +49,7 @@
         },
         {
           "type": "stack",
-          "spacing": 7,
+          "spacing": 6,
           "margin": 14,
           "vAlign": "bottom",
           "opacity": 0,

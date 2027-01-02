@@ -1,6 +1,6 @@
 # Official optional presentation packs
 
-Naut 0.1.1 requires Contract 6. Use the 6.0.0 source folders or matching archives when available. The archive links below are for earlier versions of Naut.
+Naut 0.1.2 supports Contracts 6 and 7. These 7.0.0 sources require Contract 7. Keep the 6.0.0 archives for Naut 0.1.1. The archive links below are for earlier versions of Naut.
 
 The 4.0.0 archives use Contract 4 and the 3.0.0 archives use Contract 3. See [installation and signed updates](../docs/pack-collection.md).
 Use the 2.1.0 archive links below for older Naut versions that support the Contract 1 collection.
@@ -8,9 +8,9 @@ Use the 2.1.0 archive links below for older Naut versions that support the Contr
 In **Settings → Presentation → Packs / Advanced**, install a compatible file or select a source folder containing `pack.json`.
 Choose **Replace** when updating a pack with the same ID. In Home and Profile Customize,
 choose and save layouts, Backdrops and Effects independently. Pick Cover Frames in Profile
-Customize and Card layouts in Customize Card. Themes, Typography and Controls are in Appearance. Global Presets apply a coordinated selection.
+Customize and Card layouts in Customize Card. Themes, Typography and Controls are in Appearance. Global Presets apply a coordinated selection. Each collection includes an alternate flowing Gallery and Insights components. Use the named chart and backdrop palette buttons to coordinate those two components with a theme.
 
-## Black Dossier - 6.0.0 source
+## Black Dossier - 7.0.0 source
 
 ![Black Dossier native Home, Gallery, Profile and Frame previews](showcase/black-dossier.png)
 
@@ -19,7 +19,7 @@ The dossier puts identity, overview and related records beside a clipped Banner 
 
 [4.0.0 archive](https://secondshift-dv.github.io/naut/packs/black-dossier-4.0.0.ntpack) · [3.0.0 archive](https://secondshift-dv.github.io/naut/packs/black-dossier-3.0.0.ntpack) · [Components and setup](black-dossier/README.md) · [2.1.0 archive](https://secondshift-dv.github.io/naut/packs/black-dossier-2.1.0.ntpack)
 
-## Nightfall Murim - 6.0.0 source
+## Nightfall Murim - 7.0.0 source
 
 ![Nightfall Murim native Home, Gallery, Profile and Frame previews](showcase/nightfall-murim.png)
 
@@ -28,7 +28,7 @@ A wide ink-cut Banner opens the chronicle. Identity and overview pair with an in
 
 [4.0.0 archive](https://secondshift-dv.github.io/naut/packs/celestial-4.0.0.ntpack) · [3.0.0 archive](https://secondshift-dv.github.io/naut/packs/celestial-3.0.0.ntpack) · [Components and setup](celestial/README.txt) · [2.1.0 archive](https://secondshift-dv.github.io/naut/packs/celestial-2.1.0.ntpack)
 
-## Voxel Playground - 6.0.0 source
+## Voxel Playground - 7.0.0 source
 
 ![Voxel Playground native Home, Gallery, Profile and Frame previews](showcase/voxel-playground.png)
 
@@ -37,7 +37,7 @@ The Figure is the main work surface on wide layouts, with the project identity a
 
 [4.0.0 archive](https://secondshift-dv.github.io/naut/packs/overworld-expedition-4.0.0.ntpack) · [3.0.0 archive](https://secondshift-dv.github.io/naut/packs/overworld-expedition-3.0.0.ntpack) · [Components and setup](overworld-expedition/README.md) · [2.1.0 archive](https://secondshift-dv.github.io/naut/packs/overworld-expedition-2.1.0.ntpack)
 
-## Conceal - 6.0.0 source
+## Conceal - 7.0.0 source
 
 ![Conceal native Home, Gallery, Profile and Frame previews](showcase/conceal.png)
 

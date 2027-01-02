@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
   "packId": "naut.overworld-expedition",
-  "version": "6.0.0",
+  "version": "7.0.0",
   "name": "Voxel Playground",
   "author": "secondshift-dv",
   "description": "Explore, return to the workshop, and keep building.",
   "license": "CC-BY-4.0 (original definitions/artwork); SIL-OFL-1.1 (fonts)",
-  "minContractVersion": 6,
+  "minContractVersion": 7,
   "assets": [
     {
       "kind": "Image",
@@ -177,7 +177,10 @@
           "glassOpacity": 1,
           "specular": 0.06
         }
-      }
+      },
+      "tags": [
+        "palette:theme-field-notes"
+      ]
     },
     {
       "id": "naut.overworld-expedition.font-trail-journal",
@@ -884,7 +887,10 @@
             ]
           }
         }
-      }
+      },
+      "tags": [
+        "palette:theme-field-notes"
+      ]
     },
     {
       "id": "naut.overworld-expedition.backdrop-workshop",
@@ -943,14 +949,15 @@
       "id": "naut.overworld-expedition.effect-meadow-drift",
       "kind": "effect",
       "name": "Pixel Dust",
-      "description": "Slow, square-edged pixel glints near the edges of Home or Profile; static fallback.",
+      "description": "Square glints stay near the edges of Home, Profile and Insights, settling to a still frame when motion is reduced.",
       "previewAccent": "#FF476338",
       "spec": {
         "channel": "particles",
         "targets": [
           "effect.home",
           "effect.profile",
-          "effect.profile.banner"
+          "effect.profile.banner",
+          "effect.insights"
         ],
         "variants": {
           "full": {
@@ -967,7 +974,14 @@
                 "direction": "up",
                 "drift": 0.08,
                 "twinkle": 0.28,
-                "spawnRegion": "edges"
+                "spawnRegion": "edges",
+                "centerX": 0.5,
+                "centerY": 0.5,
+                "radius": 0.48,
+                "motion": {
+                  "seed": 1307,
+                  "mask": "rect"
+                }
               }
             ]
           },
@@ -1105,6 +1119,132 @@
           "itemOverlay": "gallery-architecture",
           "itemInset": 0.06,
           "cardSizing": "intrinsic",
+          "cardRotation": 0,
+          "cardSkew": 0,
+          "overlayPlacement": "behind"
+        }
+      }
+    },
+    {
+      "id": "naut.overworld-expedition.insights-layout",
+      "kind": "insights-layout",
+      "name": "Achievements Overview",
+      "spec": {
+        "spacing": 16,
+        "maxWidth": 1360,
+        "recordsFirst": true,
+        "statWidth": 128,
+        "recordWidth": 160,
+        "tiles": true,
+        "stacked": false,
+        "breakpoint": 900
+      }
+    },
+    {
+      "id": "naut.overworld-expedition.insights-podium",
+      "kind": "insights-podium",
+      "name": "Achievements Honors",
+      "spec": {
+        "style": "podium",
+        "portraitSize": 108,
+        "frameRadius": 1,
+        "leaderScale": 1.22,
+        "gold": "#FFF1C671",
+        "silver": "#FFC1D5E4",
+        "bronze": "#FFCA9067",
+        "stage": "backdrop-workshop"
+      }
+    },
+    {
+      "id": "naut.overworld-expedition.insights-ranking",
+      "kind": "insights-leaderboard",
+      "name": "Achievements Ranking",
+      "spec": {
+        "thumbnailSize": 56,
+        "bars": true,
+        "stripes": false,
+        "barHeight": 6
+      }
+    },
+    {
+      "id": "naut.overworld-expedition.insights-chart",
+      "kind": "insights-charts",
+      "name": "Achievements Trends",
+      "spec": {
+        "accent": "#FF658443",
+        "secondary": "#FFBD8534",
+        "tertiary": "#FF477D95",
+        "chartStyle": "bar",
+        "chartHeight": 154,
+        "diameter": 156,
+        "ringWidth": 18,
+        "fill": false
+      },
+      "tags": [
+        "palette:theme-field-notes"
+      ]
+    },
+    {
+      "id": "naut.overworld-expedition.gallery-balanced",
+      "kind": "gallery-layout",
+      "name": "Achievements Flow",
+      "description": "Keep the reading order and balance the area of portraits and wide cards.",
+      "spec": {
+        "primitive": "VirtualizedGrid",
+        "itemMinWidth": 230,
+        "itemMaxWidth": 380,
+        "spacing": 14,
+        "maxColumns": 6,
+        "scene": {
+          "background": {
+            "variants": {
+              "full": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "backdrop-workshop",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FF121A10",
+                    "opacity": 0.62
+                  }
+                ]
+              },
+              "reduced": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "backdrop-workshop",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FF121A10",
+                    "opacity": 0.62
+                  }
+                ]
+              },
+              "fallback": {
+                "layers": [
+                  {
+                    "kind": "image",
+                    "asset": "backdrop-workshop",
+                    "opacity": 1
+                  },
+                  {
+                    "kind": "scrim",
+                    "color": "#FF121A10",
+                    "opacity": 0.62
+                  }
+                ]
+              }
+            }
+          },
+          "itemOverlay": "gallery-architecture",
+          "itemInset": 0.06,
+          "cardSizing": "adaptive-flow",
           "cardRotation": 0,
           "cardSkew": 0,
           "overlayPlacement": "behind"
